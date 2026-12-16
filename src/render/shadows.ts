@@ -103,8 +103,7 @@ export function createSunShadowNode(cascades: [Cascade, Cascade, Cascade]) {
     const outer = mix(pcf(s2tex, c.uv, c.z, float(1.0 / 3072.0)), float(1.0), float(0.382).add(border(c.uv).mul(0.618)));
     sh.assign(mix(outer, sh, f.greaterThan(0.0).not()));
     // better: stepwise like original
-    // perf: outer cascade disabled (was rendered as 3rd pass)
-    const sh2 = float(1.0);
+    const sh2 = mix(pcf(s2tex, c.uv, c.z, float(1.0 / 1536.0)), float(1.0), float(0.382).add(border(c.uv).mul(0.618)));
     const sh1 = mix(mix(float(0.152), float(1.0), pcf(s1tex, b.uv, b.z, float(1.0 / 1024.0))), sh2, f);
     const sh0 = mix(pcf(s0tex, a.uv, a.z, float(1.0 / 1024.0)), sh1, t);
     // apply only when inside cascade
