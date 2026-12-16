@@ -176,6 +176,7 @@ export function createTerrainMaterial(
   fieldTex: DataTexture,
   slateTex: DataTexture,
   roadsTex: DataTexture,
+  sunShadowNode?: any,
 ): MeshBasicNodeMaterial {
   fieldTex.wrapS = fieldTex.wrapT = RepeatWrapping;
   slateTex.wrapS = slateTex.wrapT = RepeatWrapping;
@@ -189,7 +190,8 @@ export function createTerrainMaterial(
   const ndl = clamp(dot(n, sun), 0.0, 1.0);
   const ambient = mix(vec3(0.18, 0.22, 0.28), vec3(0.34, 0.46, 0.62), clamp(n.y.mul(0.5).add(0.5), 0.0, 1.0));
   const ao = vertexColor().r;
-  mat.colorNode = t.color.mul(ambient.add(vec3(1.35, 1.1, 0.82).mul(ndl))).mul(ao);
+  const shadow = sunShadowNode ? sunShadowNode(positionWorld, n) : float(1);
+  mat.colorNode = t.color.mul(ambient.add(vec3(1.35, 1.1, 0.82).mul(ndl).mul(shadow))).mul(ao);
 
   (mat.userData as Record<string, unknown>).time = time;
   return mat;

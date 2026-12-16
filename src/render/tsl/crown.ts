@@ -1,7 +1,7 @@
 import { DataTexture, RepeatWrapping, MeshBasicNodeMaterial, DoubleSide } from "three/webgpu";
 import {
   abs, attribute, clamp, cos, dot, float, fract, length, max, mix, normalize,
-  normalWorld, pow, sin, smoothstep, texture, uniform, vec2, vec3,
+  normalWorld, positionWorld, pow, sin, smoothstep, texture, uniform, vec2, vec3,
 } from "three/tsl";
 import { SUN_DIR } from "./common.ts";
 
@@ -15,7 +15,7 @@ function sampleField(fieldTex: DataTexture, uv: N) {
   return texture(fieldTex, uv);
 }
 
-export function createCrownMaterial(fieldTex: DataTexture): MeshBasicNodeMaterial {
+export function createCrownMaterial(fieldTex: DataTexture, sunShadowNode?: any): MeshBasicNodeMaterial {
   fieldTex.wrapS = fieldTex.wrapT = RepeatWrapping;
   const mat = new MeshBasicNodeMaterial({ side: DoubleSide });
   const time = uniform(0);
@@ -165,8 +165,9 @@ export function createCrownMaterial(fieldTex: DataTexture): MeshBasicNodeMateria
     const sunCol = vec3(3.283, 2.127, 1.143);
     const ambience = mix(vec3(0.233, 0.18, 0.143), vec3(0.451, 0.656, 0.829), sat(float(0.46).add(n.y.mul(0.54))));
     const ao = dao;
+    const shadow = sunShadowNode ? sunShadowNode(positionWorld, n) : float(1);
     const color = base
-      .mul(ambience.mul(ao).add(sunCol.mul(sat(ndl.add(0.186).mul(0.866)).add(trans.mul(float(0.29).add(abs(ndl)))))).add(light))
+      .mul(ambience.mul(ao).add(sunCol.mul(sat(ndl.add(0.186).mul(0.866)).add(trans.mul(float(0.29).add(abs(ndl))))).mul(shadow)).add(light))
       .toVar();
     color.addAssign(mix(vec3(0.854, 0.905, 1.0), base, metal).mul(fres.mul(hard).mul(vec3(0.28, 0.44, 0.55))));
     color.addAssign(vec3(0.957, 0.571, 0.163).mul(edge).mul(0.22));

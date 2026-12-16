@@ -12,9 +12,11 @@ import { Kingdom } from "./world/kingdom.ts";
 import { createWorldSolidMaterial } from "./render/tsl/worldSolid.ts";
 import { Stone } from "./world/stone.ts";
 import { Herons } from "./world/herons.ts";
+import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 import { Journey } from "./flight/journey.ts";
+import { V } from "./core/geometry.ts";
 import { Flight, FlightState, emptyInput, type Input } from "./flight/flight.ts";
 
 function isDebugMode(): boolean {
@@ -56,9 +58,16 @@ async function boot(): Promise<void> {
   const fly = new FlyCamera(camera, renderer.domElement);
   fly.lookAt(0, 201, -3);
 
+  const cascades = createCascades();
+  const sunShadowNode = createSunShadowNode(cascades);
+  const shadowMats = [createShadowDepthMaterial(0), createShadowDepthMaterial(1), createShadowDepthMaterial(2)];
+  const shadowCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
+  const shadowState = { lastOuter: -999, outerCenter: new THREE.Vector3() };
+
   const sky = createSkyDome();
   scene.add(sky);
-  scene.add(createRiverPlane());
+  const river = createRiverPlane();
+  scene.add(river);
 
   const sun = new THREE.DirectionalLight(0xffebd1, 2.2);
   sun.position.set(301, 318, 912);
@@ -170,6 +179,39 @@ async function boot(): Promise<void> {
       fly.update(dt);
     }
 
+    // Shadow cascades (3). Outer cascade cached for 3.1s.
+    const focus = flight ? flight.pose.p : new V(camera.position.x, camera.position.y, camera.position.z);
+    const camF = flight ? flight.camera.axis.f : new V(0, 0, 1);
+    const widthsArr = [54, 312, 2190];
+    const focus0 = focus.add(camF.scale(widthsArr[0] * 0.36));
+    const focus1 = focus.add(camF.scale(widthsArr[1] * 0.36));
+    const focus2 = focus.add(camF.scale(widthsArr[2] * 0.36));
+    updateCascade(cascades[0], new THREE.Vector3(focus0.x, focus0.y, focus0.z), widthsArr[0]);
+    updateCascade(cascades[1], new THREE.Vector3(focus1.x, focus1.y, focus1.z), widthsArr[1]);
+    const nowSec = now * 0.001;
+    const outerMoved = shadowState.outerCenter.distanceTo(new THREE.Vector3(focus2.x, focus2.y, focus2.z)) > 184;
+    const outerOld = nowSec - shadowState.lastOuter > 3.1;
+    if (outerMoved || outerOld || shadowState.lastOuter < 0) {
+      updateCascade(cascades[2], new THREE.Vector3(focus2.x, focus2.y, focus2.z), widthsArr[2]);
+      shadowState.outerCenter.set(focus2.x, focus2.y, focus2.z);
+      shadowState.lastOuter = nowSec;
+    }
+    updateShadowUniforms(cascades);
+    sky.visible = false;
+    river.visible = false;
+    if (herons) herons.mesh.visible = false;
+    for (let i = 2; i >= 0; i--) {
+      scene.overrideMaterial = shadowMats[i] as any;
+      renderer.setRenderTarget(cascades[i].target);
+      renderer.clear();
+      renderer.render(scene, shadowCam);
+    }
+    scene.overrideMaterial = null;
+    renderer.setRenderTarget(null);
+    sky.visible = true;
+    river.visible = true;
+    if (herons) herons.mesh.visible = true;
+
     sky.position.copy(camera.position);
     renderer.render(scene, camera);
 
@@ -208,7 +250,7 @@ async function boot(): Promise<void> {
     const normAttr = new THREE.BufferAttribute(meshData.normals, 3);
     const colAttr = new THREE.BufferAttribute(meshData.colors, 3);
     const indexAttr = new THREE.BufferAttribute(meshData.indices, 1);
-    const terrainMaterial = createTerrainMaterial(fieldTex, slateTex, roadsTex);
+    const terrainMaterial = createTerrainMaterial(fieldTex, slateTex, roadsTex, sunShadowNode);
 
     const terrainGroup = new THREE.Group();
     for (const tile of meshData.tiles) {
@@ -223,7 +265,7 @@ async function boot(): Promise<void> {
     }
     scene.add(terrainGroup);
 
-    const solidMat = createWorldSolidMaterial();
+    const solidMat = createWorldSolidMaterial(sunShadowNode);
     const kingdomGroup = new THREE.Group();
     for (const g of kingdom.groups) {
       kingdomGroup.add(new THREE.Mesh(g.mesh.geometry, solidMat));
@@ -240,7 +282,7 @@ async function boot(): Promise<void> {
     herons = new Herons(land);
     scene.add(herons.mesh);
 
-    const wyrmMat = createCrownMaterial(fieldTex);
+    const wyrmMat = createCrownMaterial(fieldTex, sunShadowNode);
     wyrm = new Wyrm(land, wyrmMat);
     flight = new Flight(land, { gates: kingdom.gates, solids: kingdom.solids }, { arches: stone.arches, solids: stone.solids }, null);
     wyrm.animate(flight.pose);
