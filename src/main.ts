@@ -10,6 +10,8 @@ import { makeSlateTexture } from "./world/slate.ts";
 import { Land } from "./world/land.ts";
 import { Kingdom } from "./world/kingdom.ts";
 import { createWorldSolidMaterial } from "./render/tsl/worldSolid.ts";
+import { Stone } from "./world/stone.ts";
+import { Herons } from "./world/herons.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 import { Journey } from "./flight/journey.ts";
@@ -75,6 +77,7 @@ async function boot(): Promise<void> {
 
   let wyrm: Wyrm | null = null;
   let flight: Flight | null = null;
+  let herons: Herons | null = null;
   const keys = new Set<string>();
   let mouseDown = false;
   let lastMouseX = 0;
@@ -161,6 +164,7 @@ async function boot(): Promise<void> {
       camera.projectionMatrix.elements[0] *= -1;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       if (wyrm) wyrm.animate(flight.pose);
+      if (herons) herons.prepare(flight.pose);
     } else {
       // before flight is ready keep debug-style view
       fly.update(dt);
@@ -195,6 +199,8 @@ async function boot(): Promise<void> {
     loadingDetail.textContent = "Building kingdom...";
     const land = new Land(meshData);
     const kingdom = new Kingdom(land);
+    loadingDetail.textContent = "Building stone and gorge...";
+    const stone = new Stone(land, null);
     const roadsTex = kingdom.paths.bakeTexture();
 
     loadingDetail.textContent = "Uploading terrain geometry...";
@@ -224,9 +230,19 @@ async function boot(): Promise<void> {
     }
     scene.add(kingdomGroup);
 
+    const stoneGroup = new THREE.Group();
+    for (const rock of stone.rocks) {
+      stoneGroup.add(new THREE.Mesh(rock.mesh.geometry, solidMat));
+      if (rock.foliage) stoneGroup.add(new THREE.Mesh(rock.foliage.geometry, solidMat));
+    }
+    scene.add(stoneGroup);
+
+    herons = new Herons(land);
+    scene.add(herons.mesh);
+
     const wyrmMat = createCrownMaterial(fieldTex);
     wyrm = new Wyrm(land, wyrmMat);
-    flight = new Flight(land, { gates: kingdom.gates, solids: kingdom.solids }, null, null);
+    flight = new Flight(land, { gates: kingdom.gates, solids: kingdom.solids }, { arches: stone.arches, solids: stone.solids }, null);
     wyrm.animate(flight.pose);
     scene.add(wyrm.mesh);
 
