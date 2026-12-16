@@ -57,6 +57,8 @@ function herm(a: number, b: number, m0: number, m1: number, t: number): number {
 }
 
 export class Wyrm {
+  private _staticReady = false;
+  perf = { buildMs: 0, uploadMs: 0, totalMs: 0 };
   private readonly ground: Land;
   private readonly circles: V[][];
   private readonly pos = new Float32Array(150000 * 3);
@@ -839,6 +841,7 @@ export class Wyrm {
   }
 
   animate(pose: Pose): void {
+    const t0 = performance.now();
     this.poseRig(pose);
     this.nv = 0;
     this.ni = 0;
@@ -847,19 +850,40 @@ export class Wyrm {
     this.regalia();
     for (let s = -1; s <= 1; s += 2) { this.feet(s, true); this.feet(s, false); this.wing(s); }
     this.rider();
+    const t1 = performance.now();
 
-    // Update draw range and mark attributes dirty.
+    // Update draw range and mark only changed attributes dirty.
     this.geometry.setDrawRange(0, this.ni);
-    (this.geometry.getAttribute("position") as BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute("normal") as BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute("color") as BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute("uv") as BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute("dmat") as BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute("dao") as BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute("dpar") as BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute("daux") as BufferAttribute).needsUpdate = true;
-    (this.geometry.getAttribute("dlocal") as BufferAttribute).needsUpdate = true;
-    (this.geometry.index as BufferAttribute).needsUpdate = true;
-    this.geometry.computeBoundingSphere();
+    const pos = this.geometry.getAttribute("position") as BufferAttribute;
+    const nrm = this.geometry.getAttribute("normal") as BufferAttribute;
+    const loc = this.geometry.getAttribute("dlocal") as BufferAttribute;
+    for (const a of [pos, nrm, loc]) {
+      a.needsUpdate = true;
+      a.clearUpdateRanges();
+      a.addUpdateRange(0, this.nv * 3);
+    }
+    // Static attrs and index are deterministic; upload once.
+    if (!this._staticReady) {
+      for (const name of ["color", "uv", "dmat", "dao", "dpar", "daux"] as const) {
+        const a = this.geometry.getAttribute(name) as BufferAttribute;
+        a.needsUpdate = true;
+        a.clearUpdateRanges();
+        a.addUpdateRange(0, this.nv * a.itemSize);
+      }
+      const idx = this.geometry.index as BufferAttribute;
+      idx.needsUpdate = true;
+      idx.clearUpdateRanges();
+      idx.addUpdateRange(0, this.ni);
+      this._staticReady = true;
+    }
+    // Fixed bounds avoid per-frame recompute; dragon stays near pose.
+    if (!this.geometry.boundingSphere) this.geometry.computeBoundingSphere();
+    const bs = this.geometry.boundingSphere!;
+    bs.center.set(this.a.p.x, this.a.p.y, this.a.p.z);
+    bs.radius = 20;
+    const t2 = performance.now();
+    this.perf.buildMs = t1 - t0;
+    this.perf.uploadMs = t2 - t1;
+    this.perf.totalMs = t2 - t0;
   }
 }
