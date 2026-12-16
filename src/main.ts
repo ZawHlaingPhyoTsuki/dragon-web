@@ -7,8 +7,9 @@ import { createCrownMaterial } from "./render/tsl/crown.ts";
 import { loadLandInWorker } from "./world/loadLand.ts";
 import { makeGrainTexture } from "./world/fields.ts";
 import { makeSlateTexture } from "./world/slate.ts";
-import { Paths } from "./world/paths.ts";
 import { Land } from "./world/land.ts";
+import { Kingdom } from "./world/kingdom.ts";
+import { createWorldSolidMaterial } from "./render/tsl/worldSolid.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 import { Journey } from "./flight/journey.ts";
@@ -187,10 +188,14 @@ async function boot(): Promise<void> {
 
   try {
     const meshData = await loadLandInWorker((stage) => { loadingDetail.textContent = stage; });
-    loadingDetail.textContent = "Building field/slate/path textures...";
+    loadingDetail.textContent = "Building field/slate textures...";
     const fieldTex = makeGrainTexture();
     const slateTex = makeSlateTexture();
-    const roadsTex = new Paths().bakeTexture();
+
+    loadingDetail.textContent = "Building kingdom...";
+    const land = new Land(meshData);
+    const kingdom = new Kingdom(land);
+    const roadsTex = kingdom.paths.bakeTexture();
 
     loadingDetail.textContent = "Uploading terrain geometry...";
     const posAttr = new THREE.BufferAttribute(meshData.positions, 3);
@@ -212,10 +217,16 @@ async function boot(): Promise<void> {
     }
     scene.add(terrainGroup);
 
-    const land = new Land(meshData);
+    const solidMat = createWorldSolidMaterial();
+    const kingdomGroup = new THREE.Group();
+    for (const g of kingdom.groups) {
+      kingdomGroup.add(new THREE.Mesh(g.mesh.geometry, solidMat));
+    }
+    scene.add(kingdomGroup);
+
     const wyrmMat = createCrownMaterial(fieldTex);
     wyrm = new Wyrm(land, wyrmMat);
-    flight = new Flight(land);
+    flight = new Flight(land, { gates: kingdom.gates, solids: kingdom.solids }, null, null);
     wyrm.animate(flight.pose);
     scene.add(wyrm.mesh);
 
