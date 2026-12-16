@@ -3,10 +3,14 @@ import { createRenderer } from "./render/Renderer.ts";
 import { createSkyDome } from "./render/sky.ts";
 import { createRiverPlane } from "./render/river.ts";
 import { createTerrainMaterial } from "./render/tsl/surface.ts";
+import { createCrownMaterial } from "./render/tsl/crown.ts";
 import { loadLandInWorker } from "./world/loadLand.ts";
 import { makeGrainTexture } from "./world/fields.ts";
 import { makeSlateTexture } from "./world/slate.ts";
 import { Paths } from "./world/paths.ts";
+import { Land } from "./world/land.ts";
+import { Wyrm } from "./world/wyrm.ts";
+import { Journey } from "./flight/journey.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 
 async function boot(): Promise<void> {
@@ -51,10 +55,10 @@ async function boot(): Promise<void> {
   const width = app.clientWidth || window.innerWidth;
   const height = app.clientHeight || window.innerHeight;
   const camera = new THREE.PerspectiveCamera(54, width / height, 0.32, 24500);
-  camera.position.set(0, 215, -30);
+  camera.position.set(18, 206, -52);
 
   const fly = new FlyCamera(camera, renderer.domElement);
-  fly.lookAt(0, 110, 480);
+  fly.lookAt(0, 201, -3);
 
   const sky = createSkyDome();
   scene.add(sky);
@@ -76,6 +80,9 @@ async function boot(): Promise<void> {
   };
   window.addEventListener("resize", onResize);
 
+  let wyrm: Wyrm | null = null;
+  let wyrmTime = 0;
+
   // Start rendering immediately while the worker builds terrain off-thread.
   let lastTime = performance.now();
   let fpsFrames = 0;
@@ -87,6 +94,12 @@ async function boot(): Promise<void> {
 
     fly.update(dt);
     sky.position.copy(camera.position);
+    if (wyrm) {
+      wyrmTime += dt;
+      const pose = Journey.at(0);
+      pose.time = wyrmTime; // animate breathing/blink/wings while staying perched
+      wyrm.animate(pose);
+    }
     renderer.render(scene, camera);
 
     fpsFrames++;
@@ -137,6 +150,15 @@ async function boot(): Promise<void> {
       terrainGroup.add(new THREE.Mesh(geom, terrainMaterial));
     }
     scene.add(terrainGroup);
+
+    // Dragon at launch ledge (perched, animated). Phase 2 first part only.
+    const land = new Land(meshData);
+    const wyrmMat = createCrownMaterial(fieldTex);
+    wyrm = new Wyrm(land, wyrmMat);
+    const pose0 = Journey.at(0);
+    pose0.time = 0;
+    wyrm.animate(pose0);
+    scene.add(wyrm.mesh);
 
     loadingBanner.classList.add("hidden");
   } catch (err) {

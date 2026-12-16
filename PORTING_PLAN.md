@@ -205,6 +205,8 @@
 3. Port `tsl/common.ts` (`skyBase`, `sky`, `canopyLight`, `ease`, `igrain`, `hash`) and initial `tsl/surface.ts` (terrain `mat=0` + flat water plane `mat=1` without planar reflections/shadows yet).
 4. **Verification Gate:** Render the valley terrain, sky, and river at 60 fps on both **WebGPU** and **WebGL2** backends; verify `Land.Floor()` matches launch ledge height (`~197–199 m`) and ravine bounds.
 
+**Deferred (tracked):** `Volume` 96³ `Data3DTexture` (Vapor noise) skipped for now; implement with Phase 5 volumetric clouds/atmosphere. Full cloud `sky()`/`canopyLight` noise sampling also deferred to Phase 5 (needs Field/Vapor wiring).
+
 ### Phase 2 — Dragon Rig (`Wyrm`), Flight Physics & Chase Camera
 1. Port `Wyrm.ts`, `Muzzle.ts`, `Regalia.ts` with pre-allocated `Float32Array` (`150,000 × 16` floats) & `Uint32Array` (`610,000` indices) and dynamic `BufferGeometry` sub-range updates.
 2. Port `Crown.hlsl` → `tsl/crown.ts` (all materials `20`–`30`, scales, scutes, translucent veined wing membrane, eyes, rider cloak).
