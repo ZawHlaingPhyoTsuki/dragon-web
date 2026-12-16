@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Above the Forgotten Kingdom — Web Port (Phase 0)</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0a141a;
+        color: #fcf3d7;
+        font-family: system-ui, -apple-system, sans-serif;
+      }
+      #app {
+        position: relative;
+        width: 100%;
+        height: 100%;
+      }
+      canvas {
+        display: block;
+        width: 100%;
+        height: 100%;
+      }
+      #hud {
+        position: fixed;
+        top: 14px;
+        left: 14px;
+        padding: 10px 14px;
+        background: rgba(8, 17, 22, 0.78);
+        border: 1px solid rgba(246, 202, 130, 0.45);
+        border-radius: 6px;
+        font-size: 13px;
+        line-height: 1.5;
+        pointer-events: none;
+        backdrop-filter: blur(6px);
+      }
+      #hud .label {
+        color: #f6ca82;
+        font-weight: 600;
+        letter-spacing: 0.04em;
+      }
+      #hud .muted {
+        color: #b7c8cf;
+        font-size: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <div id="hud">
+        <div><span class="label">Renderer:</span> <span id="backend-status">Initializing...</span></div>
+        <div class="muted" id="route-status">Phase 0 test scene · Add ?webgl to force WebGL2</div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

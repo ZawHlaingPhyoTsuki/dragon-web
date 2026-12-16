@@ -1,2 +1,4 @@
 *.zip
 original-source/
+node_modules/
+dist/
