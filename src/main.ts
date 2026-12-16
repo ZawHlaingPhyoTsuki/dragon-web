@@ -1,14 +1,24 @@
 import * as THREE from "three/webgpu";
-import { color, mix, normalWorld, sin, time, vec3 } from "three/tsl";
 import { createRenderer } from "./render/Renderer.ts";
-import { Journey } from "./flight/journey.ts";
-import { Site } from "./world/sites.ts";
+import { loadLandInWorker } from "./world/loadLand.ts";
+import { FlyCamera } from "./flight/flyCamera.ts";
 
 async function boot(): Promise<void> {
   const app = document.getElementById("app");
   const backendStatus = document.getElementById("backend-status");
+  const fpsStatus = document.getElementById("fps-status");
   const routeStatus = document.getElementById("route-status");
-  if (!app || !backendStatus || !routeStatus) {
+  const loadingBanner = document.getElementById("loading-banner");
+  const loadingDetail = document.getElementById("loading-detail");
+
+  if (
+    !app ||
+    !backendStatus ||
+    !fpsStatus ||
+    !routeStatus ||
+    !loadingBanner ||
+    !loadingDetail
+  ) {
     throw new Error("Required DOM elements not found.");
   }
 
@@ -18,6 +28,7 @@ async function boot(): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     backendStatus.textContent = `Unavailable (${message})`;
+    loadingDetail.textContent = message;
     return;
   }
 
@@ -30,84 +41,22 @@ async function boot(): Promise<void> {
         : "WebGL2 (automatic fallback)";
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0d1b24);
+  scene.background = new THREE.Color(0x111a21);
 
   const width = app.clientWidth || window.innerWidth;
   const height = app.clientHeight || window.innerHeight;
-  const camera = new THREE.PerspectiveCamera(50, width / height, 0.1, 1000);
-  camera.position.set(0, 18, 42);
-  camera.lookAt(0, 4, 0);
+  const camera = new THREE.PerspectiveCamera(54, width / height, 0.32, 24500);
+  camera.position.set(0, 215, -30);
 
-  const ambient = new THREE.AmbientLight(0x88aacc, 0.65);
-  scene.add(ambient);
+  const fly = new FlyCamera(camera, renderer.domElement);
+  fly.lookAt(0, 110, 480);
 
-  const sun = new THREE.DirectionalLight(0xffdca8, 2.1);
-  sun.position.set(18, 28, 22);
+  const sun = new THREE.DirectionalLight(0xffebd1, 2.2);
+  sun.position.set(301, 318, 912);
   scene.add(sun);
 
-  // Simple TSL-shaded centerpiece verifying WebGPURenderer + TSL compilation.
-  const pulse = sin(time.mul(1.6)).mul(0.5).add(0.5);
-  const beaconMat = new THREE.MeshStandardNodeMaterial({
-    roughness: 0.35,
-    metalness: 0.45,
-  });
-  beaconMat.colorNode = mix(
-    color(0x2e7a78),
-    color(0xe9ae48),
-    normalWorld.y.mul(0.5).add(0.5).mul(pulse.mul(0.35).add(0.65)),
-  );
-  beaconMat.emissiveNode = vec3(0.08, 0.14, 0.15).mul(pulse);
-
-  const beacon = new THREE.Mesh(
-    new THREE.OctahedronGeometry(2.6, 1),
-    beaconMat,
-  );
-  beacon.position.set(0, 7, 0);
-  scene.add(beacon);
-
-  const grid = new THREE.GridHelper(120, 30, 0x3b636b, 0x1b323b);
-  scene.add(grid);
-
-  // Scaled overview of the ported 43s Journey spline & Site markers (1 unit = 50 m).
-  const scale = 0.02;
-  const zOffset = -22;
-  const pathPoints: THREE.Vector3[] = [];
-  for (let i = 0; i <= 215; i++) {
-    const p = Journey.point((i / 215) * Journey.Seconds);
-    pathPoints.push(
-      new THREE.Vector3(p.x * scale, p.y * scale, p.z * scale + zOffset),
-    );
-  }
-  const pathGeo = new THREE.BufferGeometry().setFromPoints(pathPoints);
-  const pathLine = new THREE.Line(
-    pathGeo,
-    new THREE.LineBasicMaterial({ color: 0xf6ca82 }),
-  );
-  scene.add(pathLine);
-
-  const siteGeo = new THREE.CylinderGeometry(0.35, 0.35, 1.2, 8);
-  const siteMat = new THREE.MeshStandardNodeMaterial({
-    color: 0xb32b13,
-    roughness: 0.6,
-  });
-  for (const s of Site.All) {
-    const marker = new THREE.Mesh(siteGeo, siteMat);
-    marker.position.set(
-      s.x * scale,
-      Math.max(0.6, s.h * scale),
-      s.z * scale + zOffset,
-    );
-    scene.add(marker);
-  }
-
-  const riderDot = new THREE.Mesh(
-    new THREE.SphereGeometry(0.45, 12, 12),
-    new THREE.MeshStandardNodeMaterial({
-      color: 0x74c1a1,
-      emissive: 0x265f5a,
-    }),
-  );
-  scene.add(riderDot);
+  const fill = new THREE.HemisphereLight(0x88b4d8, 0x262420, 0.75);
+  scene.add(fill);
 
   const onResize = (): void => {
     const w = app.clientWidth || window.innerWidth;
@@ -118,34 +67,71 @@ async function boot(): Promise<void> {
   };
   window.addEventListener("resize", onResize);
 
-  const start = performance.now();
-  const frame = (): void => {
-    const elapsed = (performance.now() - start) * 0.001;
-    const t = elapsed % Journey.Seconds;
-    const pose = Journey.at(t);
-    riderDot.position.set(
-      pose.p.x * scale,
-      pose.p.y * scale,
-      pose.p.z * scale + zOffset,
-    );
+  // Start rendering immediately while the worker builds terrain off-thread.
+  let lastTime = performance.now();
+  let fpsFrames = 0;
+  let fpsTimer = lastTime;
 
-    beacon.rotation.y = elapsed * 0.65;
-    beacon.rotation.x = Math.sin(elapsed * 0.4) * 0.25;
+  const animate = (now: number): void => {
+    const dt = Math.min((now - lastTime) * 0.001, 0.1);
+    lastTime = now;
 
-    const orbitAngle = elapsed * 0.14;
-    camera.position.set(
-      Math.sin(orbitAngle) * 44,
-      20 + Math.sin(elapsed * 0.2) * 3,
-      Math.cos(orbitAngle) * 44,
-    );
-    camera.lookAt(0, 4, 0);
-
-    routeStatus.textContent = `Phase 0 test scene · Journey t=${t.toFixed(1)}s · ${Site.All.length} sites · ${forcedWebGL ? "remove ?webgl for WebGPU" : "add ?webgl to force WebGL2"}`;
+    fly.update(dt);
     renderer.render(scene, camera);
-    requestAnimationFrame(frame);
-  };
 
-  requestAnimationFrame(frame);
+    fpsFrames++;
+    if (now - fpsTimer >= 250) {
+      const fps = Math.round((fpsFrames * 1000) / (now - fpsTimer));
+      fpsStatus.textContent = String(fps);
+      fpsFrames = 0;
+      fpsTimer = now;
+      const p = camera.position;
+      routeStatus.textContent = `WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
+    }
+
+    requestAnimationFrame(animate);
+  };
+  requestAnimationFrame(animate);
+
+  try {
+    const meshData = await loadLandInWorker((stage) => {
+      loadingDetail.textContent = stage;
+    });
+
+    loadingDetail.textContent = "Uploading terrain geometry...";
+
+    const posAttr = new THREE.BufferAttribute(meshData.positions, 3);
+    const normAttr = new THREE.BufferAttribute(meshData.normals, 3);
+    const colAttr = new THREE.BufferAttribute(meshData.colors, 3);
+    const indexAttr = new THREE.BufferAttribute(meshData.indices, 1);
+
+    const terrainMaterial = new THREE.MeshStandardNodeMaterial({
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.0,
+    });
+
+    const terrainGroup = new THREE.Group();
+    for (const tile of meshData.tiles) {
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute("position", posAttr);
+      geom.setAttribute("normal", normAttr);
+      geom.setAttribute("color", colAttr);
+      geom.setIndex(indexAttr);
+      geom.setDrawRange(tile.first, tile.count);
+      geom.boundingSphere = new THREE.Sphere(
+        new THREE.Vector3(tile.centerX, tile.centerY, tile.centerZ),
+        tile.radius,
+      );
+      terrainGroup.add(new THREE.Mesh(geom, terrainMaterial));
+    }
+    scene.add(terrainGroup);
+
+    loadingBanner.classList.add("hidden");
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    loadingDetail.textContent = `Failed to load terrain: ${message}`;
+  }
 }
 
 void boot();

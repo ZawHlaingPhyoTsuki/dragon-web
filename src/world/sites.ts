@@ -60,8 +60,14 @@ export class Site {
     new Site(90, -1451, 245, 83, 276, 2.75, 5, -0.49),
   ];
 
-  static terraces(x: number, z: number, h: number): number {
-    for (const s of Site.All) {
+  static terraces(
+    x: number,
+    z: number,
+    h: number,
+    sites: readonly Site[] = Site.All,
+  ): number {
+    for (let i = 0; i < sites.length; i++) {
+      const s = sites[i];
       const dx = x - s.x;
       const dz = z - s.z;
       if (M.abs(dx) > s.outer || M.abs(dz) > s.outer) continue;
