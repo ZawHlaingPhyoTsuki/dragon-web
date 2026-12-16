@@ -410,36 +410,11 @@ export class Land {
         normals[v3 + 1] = nyVal;
         normals[v3 + 2] = nzVal;
 
-        // Simple Phase 1 preview colors (no textures, sky, or water):
-        // blend riverbed/valley grass/slate rock/alpine snow by height, slope, and AO.
+        // Store baked ambient occlusion in vertex color (terrain shading is done in TSL).
         const ao = ambient[id];
-        const rock = M.s(0.84, 0.48, nyVal);
-        const alpine = M.s(540, 920, y) * M.s(0.28, 0.72, nyVal);
-        const lowland = M.s(190, 20, y);
-        const wet = M.s(4.5, 0.2, y);
-
-        let cr = M.lerp(0.16, 0.48, lowland);
-        let cg = M.lerp(0.27, 0.37, lowland);
-        let cb = M.lerp(0.14, 0.13, lowland);
-
-        // Blend toward dark slate/basalt on steep cliffs
-        cr = M.lerp(cr, 0.23, rock);
-        cg = M.lerp(cg, 0.24, rock);
-        cb = M.lerp(cb, 0.25, rock);
-
-        // Darken submerged / river channel floor
-        cr = M.lerp(cr, 0.11, wet);
-        cg = M.lerp(cg, 0.14, wet);
-        cb = M.lerp(cb, 0.15, wet);
-
-        // Snow-dusted high peaks
-        cr = M.lerp(cr, 0.76, alpine);
-        cg = M.lerp(cg, 0.82, alpine);
-        cb = M.lerp(cb, 0.88, alpine);
-
-        colors[v3] = cr * ao;
-        colors[v3 + 1] = cg * ao;
-        colors[v3 + 2] = cb * ao;
+        colors[v3] = ao;
+        colors[v3 + 1] = ao;
+        colors[v3 + 2] = ao;
       }
     }
 

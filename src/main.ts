@@ -2,7 +2,11 @@ import * as THREE from "three/webgpu";
 import { createRenderer } from "./render/Renderer.ts";
 import { createSkyDome } from "./render/sky.ts";
 import { createRiverPlane } from "./render/river.ts";
+import { createTerrainMaterial } from "./render/tsl/surface.ts";
 import { loadLandInWorker } from "./world/loadLand.ts";
+import { makeGrainTexture } from "./world/fields.ts";
+import { makeSlateTexture } from "./world/slate.ts";
+import { Paths } from "./world/paths.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 
 async function boot(): Promise<void> {
@@ -104,6 +108,11 @@ async function boot(): Promise<void> {
       loadingDetail.textContent = stage;
     });
 
+    loadingDetail.textContent = "Building field/slate/path textures...";
+    const fieldTex = makeGrainTexture();
+    const slateTex = makeSlateTexture();
+    const roadsTex = new Paths().bakeTexture();
+
     loadingDetail.textContent = "Uploading terrain geometry...";
 
     const posAttr = new THREE.BufferAttribute(meshData.positions, 3);
@@ -111,11 +120,7 @@ async function boot(): Promise<void> {
     const colAttr = new THREE.BufferAttribute(meshData.colors, 3);
     const indexAttr = new THREE.BufferAttribute(meshData.indices, 1);
 
-    const terrainMaterial = new THREE.MeshStandardNodeMaterial({
-      vertexColors: true,
-      roughness: 0.92,
-      metalness: 0.0,
-    });
+    const terrainMaterial = createTerrainMaterial(fieldTex, slateTex, roadsTex);
 
     const terrainGroup = new THREE.Group();
     for (const tile of meshData.tiles) {
