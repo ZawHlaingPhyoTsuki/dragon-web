@@ -18,7 +18,11 @@ import {
   vec2,
   vec3,
   vertexColor,
+  Discard,
+  Fn,
+  If,
 } from "three/tsl";
+import { mirrorMode } from "../shadows.ts";
 import { SUN_DIR } from "./common.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -48,7 +52,7 @@ function veinRock(slateTex: DataTexture, pos: N, n: N) {
   return { uv, perturb };
 }
 
-function stones(slateTex: DataTexture, fieldTex: DataTexture, p: N, nIn: N) {
+export function stoneShade(slateTex: DataTexture, fieldTex: DataTexture, p: N, nIn: N) {
   const n = nIn.toVar();
   const coordinates = vec2(
     dot(p.xz, vec2(0.86, 0.54)),
@@ -152,7 +156,7 @@ function terrainColor(
   cover.mulAssign(float(1).sub(village.g.mul(0.8)));
   cover.mulAssign(float(0.9).add(sin(gust.mul(2.15).add(tufts.g.mul(7))).mul(0.1)).add(clamp(chaff.a.mul(1.6), 0, 1).sub(0.76).mul(0.22)));
 
-  const st = stones(slateTex, fieldTex, p, n);
+  const st = stoneShade(slateTex, fieldTex, p, n);
   const rock = st.color;
   n.assign(st.normal);
   const rugged = float(1).sub(n.y).add(float(0.55).sub(belt.g).mul(0.31)).add(float(0.6).sub(tufts.g).mul(0.33)).add(float(0.54).sub(grain.r).mul(0.2));
@@ -191,7 +195,10 @@ export function createTerrainMaterial(
   const ambient = mix(vec3(0.18, 0.22, 0.28), vec3(0.34, 0.46, 0.62), clamp(n.y.mul(0.5).add(0.5), 0.0, 1.0));
   const ao = vertexColor().r;
   const shadow = sunShadowNode ? sunShadowNode(positionWorld, n) : float(1);
-  mat.colorNode = t.color.mul(ambient.add(vec3(1.35, 1.1, 0.82).mul(ndl).mul(shadow))).mul(ao);
+  mat.colorNode = Fn(() => {
+    If(mirrorMode.greaterThan(0.5).and(positionWorld.y.lessThan(-0.16)), () => { Discard(); });
+    return t.color.mul(ambient.add(vec3(1.35, 1.1, 0.82).mul(ndl).mul(shadow))).mul(ao);
+  })();
 
   (mat.userData as Record<string, unknown>).time = time;
   return mat;

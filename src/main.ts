@@ -12,7 +12,7 @@ import { Kingdom } from "./world/kingdom.ts";
 import { createWorldSolidMaterial } from "./render/tsl/worldSolid.ts";
 import { Stone } from "./world/stone.ts";
 import { Herons } from "./world/herons.ts";
-import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms } from "./render/shadows.ts";
+import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 import { Journey } from "./flight/journey.ts";
@@ -23,15 +23,35 @@ function isDebugMode(): boolean {
   return new URLSearchParams(window.location.search).has("debug");
 }
 
+function paramOn(name: string): boolean {
+  const p = new URLSearchParams(window.location.search);
+  if (p.has("no" + name)) return false;
+  const v = p.get(name);
+  if (v === "0" || v === "false" || v === "off") return false;
+  return true;
+}
+
 async function boot(): Promise<void> {
+  const params = new URLSearchParams(window.location.search);
+  const enableShadows = paramOn("shadows") && !params.has("noshadow");
+  const enableReflection = paramOn("reflection") && !params.has("noreflect");
+  const enableStones = paramOn("stones") && !params.has("nostones");
+  const enableStructures = paramOn("structures") && !params.has("nostructures");
+  const enableDragonUpdate = paramOn("dragon") && !params.has("nodragon");
+  const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
+
   const app = document.getElementById("app");
   const backendStatus = document.getElementById("backend-status");
   const fpsStatus = document.getElementById("fps-status");
+  const msStatus = document.getElementById("ms-status");
+  const drawsStatus = document.getElementById("draws-status");
+  const trisStatus = document.getElementById("tris-status");
+  const gpuStatus = document.getElementById("gpu-status");
   const routeStatus = document.getElementById("route-status");
   const loadingBanner = document.getElementById("loading-banner");
   const loadingDetail = document.getElementById("loading-detail");
 
-  if (!app || !backendStatus || !fpsStatus || !routeStatus || !loadingBanner || !loadingDetail) {
+  if (!app || !backendStatus || !fpsStatus || !msStatus || !drawsStatus || !trisStatus || !gpuStatus || !routeStatus || !loadingBanner || !loadingDetail) {
     throw new Error("Required DOM elements not found.");
   }
 
@@ -47,6 +67,13 @@ async function boot(): Promise<void> {
 
   const { renderer, backend, forcedWebGL } = handle;
   backendStatus.textContent = backend === "WebGPU" ? "WebGPU" : forcedWebGL ? "WebGL2 (forced by ?webgl)" : "WebGL2 (automatic fallback)";
+  renderer.setPixelRatio(1);
+  const setRenderSize = () => {
+    const w = app.clientWidth || window.innerWidth;
+    const h = app.clientHeight || window.innerHeight;
+    renderer.setSize(Math.floor(w * renderScale), Math.floor(h * renderScale), false);
+  };
+  setRenderSize();
 
   const scene = new THREE.Scene();
   const width = app.clientWidth || window.innerWidth;
@@ -63,10 +90,16 @@ async function boot(): Promise<void> {
   const shadowMats = [createShadowDepthMaterial(0), createShadowDepthMaterial(1), createShadowDepthMaterial(2)];
   const shadowCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
   const shadowState = { lastOuter: -999, outerCenter: new THREE.Vector3() };
+  const reflectionCamera = new THREE.PerspectiveCamera(54, 960 / 540, 0.32, 24500);
+  reflectionCamera.matrixAutoUpdate = false;
+  reflectionCamera.matrixWorldAutoUpdate = false;
 
   const sky = createSkyDome();
   scene.add(sky);
-  const river = createRiverPlane();
+  const reflectionRT = new THREE.RenderTarget(960, 540, { type: THREE.HalfFloatType, depthBuffer: true });
+  const riverObj = createRiverPlane(reflectionRT.texture);
+  const river = riverObj.mesh;
+  const riverTime = (riverObj as any).timeUniform;
   scene.add(river);
 
   const sun = new THREE.DirectionalLight(0xffebd1, 2.2);
@@ -80,7 +113,7 @@ async function boot(): Promise<void> {
     const h = app.clientHeight || window.innerHeight;
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
+    setRenderSize();
   };
   window.addEventListener("resize", onResize);
 
@@ -137,11 +170,26 @@ async function boot(): Promise<void> {
   let lastTime = performance.now();
   let fpsFrames = 0;
   let fpsTimer = lastTime;
+  let msAccum = 0;
   let wyrmTime = 0;
+
+  // GPU adapter name (best-effort)
+  const getGpuName = () => {
+    try {
+      const b: any = (renderer as any).backend;
+      const info = b?.device?.adapterInfo || b?.adapter?.info;
+      if (!info) return "unknown";
+      const parts = [info.description, info.vendor, info.architecture, info.device].filter(Boolean);
+      return parts.join(" / ") || info.name || "unknown";
+    } catch { return "unknown"; }
+  };
+  gpuStatus.textContent = getGpuName();
 
   const animate = (now: number): void => {
     const dt = Math.min((now - lastTime) * 0.001, 0.1);
+    const frameMs = now - lastTime;
     lastTime = now;
+    msAccum += frameMs;
 
     if (debug) {
       fly.update(dt);
@@ -149,7 +197,7 @@ async function boot(): Promise<void> {
         wyrmTime += dt;
         const pose = flight ? flight.pose : Journey.at(0.081);
         if (!flight) pose.time = wyrmTime;
-        wyrm.animate(pose);
+        if (enableDragonUpdate) wyrm.animate(pose);
       }
     } else if (flight) {
       const inp = readInput();
@@ -172,45 +220,98 @@ async function boot(): Promise<void> {
       camera.updateProjectionMatrix();
       camera.projectionMatrix.elements[0] *= -1;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-      if (wyrm) wyrm.animate(flight.pose);
+      if (wyrm && enableDragonUpdate) wyrm.animate(flight.pose);
       if (herons) herons.prepare(flight.pose);
     } else {
       // before flight is ready keep debug-style view
       fly.update(dt);
     }
 
-    // Shadow cascades (3). Outer cascade cached for 3.1s.
-    const focus = flight ? flight.pose.p : new V(camera.position.x, camera.position.y, camera.position.z);
-    const camF = flight ? flight.camera.axis.f : new V(0, 0, 1);
-    const widthsArr = [54, 312, 2190];
-    const focus0 = focus.add(camF.scale(widthsArr[0] * 0.36));
-    const focus1 = focus.add(camF.scale(widthsArr[1] * 0.36));
-    const focus2 = focus.add(camF.scale(widthsArr[2] * 0.36));
-    updateCascade(cascades[0], new THREE.Vector3(focus0.x, focus0.y, focus0.z), widthsArr[0]);
-    updateCascade(cascades[1], new THREE.Vector3(focus1.x, focus1.y, focus1.z), widthsArr[1]);
-    const nowSec = now * 0.001;
-    const outerMoved = shadowState.outerCenter.distanceTo(new THREE.Vector3(focus2.x, focus2.y, focus2.z)) > 184;
-    const outerOld = nowSec - shadowState.lastOuter > 3.1;
-    if (outerMoved || outerOld || shadowState.lastOuter < 0) {
-      updateCascade(cascades[2], new THREE.Vector3(focus2.x, focus2.y, focus2.z), widthsArr[2]);
-      shadowState.outerCenter.set(focus2.x, focus2.y, focus2.z);
-      shadowState.lastOuter = nowSec;
-    }
-    updateShadowUniforms(cascades);
-    sky.visible = false;
-    river.visible = false;
-    if (herons) herons.mesh.visible = false;
-    for (let i = 2; i >= 0; i--) {
-      scene.overrideMaterial = shadowMats[i] as any;
-      renderer.setRenderTarget(cascades[i].target);
+    if ((riverTime as any)?.value !== undefined) (riverTime as any).value = now * 0.001;
+
+    // Planar reflection pass (mirror around y=0, discard y < -0.16)
+    if (enableReflection) {
+      mirrorMode.value = 1;
+      reflectionCamera.fov = camera.fov;
+      reflectionCamera.aspect = 960 / 540;
+      reflectionCamera.near = camera.near;
+      reflectionCamera.far = camera.far;
+      if (flight && !debug) {
+        const c = flight.camera;
+        reflectionCamera.matrixWorld.makeBasis(
+          new THREE.Vector3(c.axis.r.x, -c.axis.r.y, c.axis.r.z),
+          new THREE.Vector3(c.axis.u.x, -c.axis.u.y, c.axis.u.z),
+          new THREE.Vector3(-c.axis.f.x, c.axis.f.y, -c.axis.f.z),
+        );
+        reflectionCamera.matrixWorld.setPosition(c.p.x, -c.p.y, c.p.z);
+        reflectionCamera.matrixWorldInverse.copy(reflectionCamera.matrixWorld).invert();
+        reflectionCamera.projectionMatrix.makePerspective(
+          -Math.tan((camera.fov * Math.PI / 180) * 0.5) * camera.near * reflectionCamera.aspect,
+          Math.tan((camera.fov * Math.PI / 180) * 0.5) * camera.near * reflectionCamera.aspect,
+          Math.tan((camera.fov * Math.PI / 180) * 0.5) * camera.near,
+          -Math.tan((camera.fov * Math.PI / 180) * 0.5) * camera.near,
+          camera.near,
+          camera.far,
+        );
+        reflectionCamera.projectionMatrix.elements[0] *= -1; // keep LH convention
+        reflectionCamera.projectionMatrixInverse.copy(reflectionCamera.projectionMatrix).invert();
+      } else {
+        // debug/fly: mirror the three.js camera
+        const p = camera.position;
+        reflectionCamera.matrixWorld.copy(camera.matrixWorld);
+        reflectionCamera.matrixWorld.elements[13] = -p.y; // position y
+        // flip Y axis signs in basis rows
+        reflectionCamera.matrixWorld.elements[1] *= -1;
+        reflectionCamera.matrixWorld.elements[5] *= -1;
+        reflectionCamera.matrixWorld.elements[9] *= -1;
+        reflectionCamera.matrixWorldInverse.copy(reflectionCamera.matrixWorld).invert();
+        reflectionCamera.projectionMatrix.copy(camera.projectionMatrix);
+        reflectionCamera.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+      }
+      const wasRiverVisible = river.visible;
+      river.visible = false;
+      renderer.setRenderTarget(reflectionRT);
       renderer.clear();
-      renderer.render(scene, shadowCam);
+      renderer.render(scene, reflectionCamera);
+      renderer.setRenderTarget(null);
+      river.visible = wasRiverVisible;
+      mirrorMode.value = 0;
     }
-    scene.overrideMaterial = null;
-    renderer.setRenderTarget(null);
-    sky.visible = true;
-    river.visible = true;
-    if (herons) herons.mesh.visible = true;
+
+    // Shadow cascades (3). Outer cascade cached for 3.1s.
+    if (enableShadows) {
+      const focus = flight ? flight.pose.p : new V(camera.position.x, camera.position.y, camera.position.z);
+      const camF = flight ? flight.camera.axis.f : new V(0, 0, 1);
+      const widthsArr = [54, 312, 2190];
+      const focus0 = focus.add(camF.scale(widthsArr[0] * 0.36));
+      const focus1 = focus.add(camF.scale(widthsArr[1] * 0.36));
+      const focus2 = focus.add(camF.scale(widthsArr[2] * 0.36));
+      updateCascade(cascades[0], new THREE.Vector3(focus0.x, focus0.y, focus0.z), widthsArr[0]);
+      updateCascade(cascades[1], new THREE.Vector3(focus1.x, focus1.y, focus1.z), widthsArr[1]);
+      const nowSec = now * 0.001;
+      const outerMoved = shadowState.outerCenter.distanceTo(new THREE.Vector3(focus2.x, focus2.y, focus2.z)) > 184;
+      const outerOld = nowSec - shadowState.lastOuter > 3.1;
+      if (outerMoved || outerOld || shadowState.lastOuter < 0) {
+        updateCascade(cascades[2], new THREE.Vector3(focus2.x, focus2.y, focus2.z), widthsArr[2]);
+        shadowState.outerCenter.set(focus2.x, focus2.y, focus2.z);
+        shadowState.lastOuter = nowSec;
+      }
+      updateShadowUniforms(cascades);
+      sky.visible = false;
+      river.visible = false;
+      if (herons) herons.mesh.visible = false;
+      for (let i = 2; i >= 0; i--) {
+        scene.overrideMaterial = shadowMats[i] as any;
+        renderer.setRenderTarget(cascades[i].target);
+        renderer.clear();
+        renderer.render(scene, shadowCam);
+      }
+      scene.overrideMaterial = null;
+      renderer.setRenderTarget(null);
+      sky.visible = true;
+      river.visible = true;
+      if (herons) herons.mesh.visible = true;
+    }
 
     sky.position.copy(camera.position);
     renderer.render(scene, camera);
@@ -218,14 +319,20 @@ async function boot(): Promise<void> {
     fpsFrames++;
     if (now - fpsTimer >= 250) {
       const fps = Math.round((fpsFrames * 1000) / (now - fpsTimer));
+      const avgMs = msAccum / fpsFrames;
       fpsStatus.textContent = String(fps);
+      msStatus.textContent = avgMs.toFixed(1);
+      drawsStatus.textContent = String((renderer.info.render.calls || 0));
+      trisStatus.textContent = String((renderer.info.render.triangles || 0));
+      msAccum = 0;
       fpsFrames = 0;
       fpsTimer = now;
       const p = camera.position;
       const mode = debug ? "debug fly" : flight ? FlightState[flight.mode] : "loading";
+      const flags = `scale=${renderScale} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} dragonUpd=${enableDragonUpdate?1:0}`;
       routeStatus.textContent = debug
-        ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`
-        : `${mode} · Space takeoff/tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
+        ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
+        : `${mode} · Space takeoff/tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
     }
 
     requestAnimationFrame(animate);
@@ -265,19 +372,23 @@ async function boot(): Promise<void> {
     }
     scene.add(terrainGroup);
 
-    const solidMat = createWorldSolidMaterial(sunShadowNode);
-    const kingdomGroup = new THREE.Group();
-    for (const g of kingdom.groups) {
-      kingdomGroup.add(new THREE.Mesh(g.mesh.geometry, solidMat));
+    const solidMat = createWorldSolidMaterial(sunShadowNode, fieldTex, slateTex);
+    if (enableStructures) {
+      const kingdomGroup = new THREE.Group();
+      for (const g of kingdom.groups) {
+        kingdomGroup.add(new THREE.Mesh(g.mesh.geometry, solidMat));
+      }
+      scene.add(kingdomGroup);
     }
-    scene.add(kingdomGroup);
 
-    const stoneGroup = new THREE.Group();
-    for (const rock of stone.rocks) {
-      stoneGroup.add(new THREE.Mesh(rock.mesh.geometry, solidMat));
-      if (rock.foliage) stoneGroup.add(new THREE.Mesh(rock.foliage.geometry, solidMat));
+    if (enableStones) {
+      const stoneGroup = new THREE.Group();
+      for (const rock of stone.rocks) {
+        stoneGroup.add(new THREE.Mesh(rock.mesh.geometry, solidMat));
+        if (rock.foliage) stoneGroup.add(new THREE.Mesh(rock.foliage.geometry, solidMat));
+      }
+      scene.add(stoneGroup);
     }
-    scene.add(stoneGroup);
 
     herons = new Herons(land);
     scene.add(herons.mesh);

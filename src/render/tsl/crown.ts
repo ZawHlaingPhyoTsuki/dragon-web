@@ -2,7 +2,9 @@ import { DataTexture, RepeatWrapping, MeshBasicNodeMaterial, DoubleSide } from "
 import {
   abs, attribute, clamp, cos, dot, float, fract, length, max, mix, normalize,
   normalWorld, positionWorld, pow, sin, smoothstep, texture, uniform, vec2, vec3,
+  Discard, Fn, If,
 } from "three/tsl";
+import { mirrorMode } from "../shadows.ts";
 import { SUN_DIR } from "./common.ts";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -175,7 +177,10 @@ export function createCrownMaterial(fieldTex: DataTexture, sunShadowNode?: any):
     return color;
   })();
 
-  mat.colorNode = result;
+  mat.colorNode = Fn(() => {
+    If(mirrorMode.greaterThan(0.5).and(positionWorld.y.lessThan(-0.16)), () => { Discard(); });
+    return result;
+  })();
   (mat.userData as Record<string, unknown>).time = time;
   return mat;
 }

@@ -13,6 +13,7 @@ export const shadowCenter2 = uniform(vec3(0));
 export const shadowWidth0 = uniform(float(54));
 export const shadowWidth1 = uniform(float(312));
 export const shadowWidth2 = uniform(float(2190));
+export const mirrorMode = uniform(float(0));
 
 export interface Cascade {
   target: THREE.RenderTarget;

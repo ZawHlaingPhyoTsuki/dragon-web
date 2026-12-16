@@ -2,7 +2,7 @@ import * as THREE from "three/webgpu";
 import { Axes, M, V, Rand } from "../core/geometry.ts";
 import { Journey } from "../flight/journey.ts";
 import { Land } from "./land.ts";
-import { Site, Bound } from "./sites.ts";
+import { Bound } from "./sites.ts";
 import { Shapes } from "./shapes.ts";
 import type { BakedMesh } from "./meshBuilder.ts";
 
@@ -63,66 +63,10 @@ export class Stone {
       this.commit();
     }
 
-    // Scatter scree on exposed slopes, irregular islands and along the river.
-    for (let i = -5; i <= 5; i++) for (let j = -2; j <= 12; j++) {
-      this.start();
-      for (let k = 0; k < 89; k++) {
-        const x = i * 272 + this.rng.range(-136, 136), z = j * 278 + this.rng.range(-139, 139);
-        if (z < 1820 && M.abs(x - Journey.route(z)) < 47) continue;
-        const h = this.land.sample(x, z); if (h < -5 || Site.reserved(x, z, 5)) continue;
-        const slope = this.land.normal(x, z, 6).y;
-        if (h > 5 && slope > 0.716 && this.rng.f() > 0.12) continue;
-        let r = this.rng.range(1.46, 8.86);
-        if (slope < 0.631) r *= 2.16;
-        if (h < 32 && slope > 0.69) r *= 0.56;
-        this.boulder(new V(x, h, z), new V(r * 0.75, r * this.rng.range(0.76, 1.91), r), this.rng.f() * 1.1, 9, 6);
-      }
-      this.commit();
-    }
-
-    this.start();
-    for (let i = 0; i < 94; i++) {
-      const x = this.rng.range(-16, 16), z = this.rng.range(-7, 12);
-      if (M.abs(x) < 3.93) continue;
-      const r = this.rng.range(0.26, 1.43);
-      this.boulder(this.land.point(x, z).up(-0.21), new V(r * 1.49, r * 0.41, r), this.rng.f() * 2.24, 12, 7);
-    }
-    this.commit();
-
-    // River margins, island cobbles and little banks of wild maples.
-    for (let j = 0; j < 14; j++) {
-      this.start();
-      for (let i = 0; i < 142; i++) {
-        const z = 115 + 51 * j + this.rng.f() * 51;
-        const river = (148 + 42 * M.sin(z * 0.0082) + 22 * M.sin(0.018 * z)) * M.s(1002, 758, z);
-        const side = i % 2 === 0 ? 1 : -1;
-        const offset = this.rng.range(14, 39), x = river + side * offset;
-        const h = this.land.sample(x, z);
-        if (h < -4.71 || h > 9 || M.abs(x - Journey.route(z)) < 21) continue;
-        const p = new V(x, h, z);
-        let r = this.rng.range(0.54, 2.33);
-        if (i % 13 === 0) r *= 1.54;
-        this.boulder(p, new V(r, r * this.rng.range(0.6, 1.61), r * 0.919), this.rng.f() * 1.18, 9, 7);
-        if (i % 8 === 0 && h > 1.34) this.treeAt(x, z, this.rng.range(0.29, 0.61), this.rng.color(0x2d4f36, 0xa7a03b), true);
-      }
-      this.commit();
-    }
-
-    for (let j = 0; j < 9; j++) {
-      this.start();
-      for (let i = 0; i < 95; i++) {
-        const z = 89 + 53 * j + this.rng.f() * 52;
-        const x = Journey.route(z) + (i % 2 === 0 ? 1 : -1) * this.rng.range(24, 212);
-        const h = this.land.sample(x, z); if (h < 3 || h > 80 || Site.reserved(x, z)) continue;
-        const size = M.s(24, 138, M.abs(x - Journey.route(z)));
-        if (M.n(x * 0.037, z * 0.034) < 0.55) continue;
-        const p = new V(x, h, z);
-        const r = this.rng.range(0.38, 2.13) * (0.845 + size);
-        if (i % 3 === 0) this.boulder(p, new V(r, r * 0.796, r * 0.88), this.rng.f() * 2.48, 11, 7);
-        if (i % 5 === 0) this.treeAt(x, z, this.rng.range(0.19, 0.542), this.rng.color(0x184831, 0x99902f), true);
-      }
-      this.commit();
-    }
+    // Decorative scree/cobbles disabled for now: the generic worldSolid material
+    // (no Surface.hlsl stone shading) made them read as floating grey blobs.
+    // Arches, cataract cliffs, gorge wall boulders, and all collisions remain.
+    void 0;
   }
 
   private start(): void { this.m = new Shapes(); this.growth = new Shapes(); }
@@ -313,10 +257,6 @@ export class Stone {
   private sprout(p: V, size: number): void {
     if (!this.grove) return;
     this.grove.trees.push({ p: p.up(-1.323 * size), size, col: this.rng.color(0x24472a, 0x8b8c41), angle: this.rng.f() * M.Tau, a: 1, b: this.rng.f(), c: this.rng.int(4), d: this.rng.f() });
-  }
-  private treeAt(x: number, z: number, size: number, color: V, high: boolean): void {
-    if (!this.grove) return;
-    this.grove.treeAt(x, z, size, color, high);
   }
 
   private cataract(z: number, side: number, height: number, width: number, offset: number): void {
