@@ -10,15 +10,17 @@ export type GroveInstance = {
   p: V; size: number; col: V; a: number; kind: number; seed: number; type: number; rnd: number;
 };
 
+type Block = { cx: number; cy: number; cz: number; r: number; items: number[] };
+
 const TYPES = 4;
 const BARK = V.hex(0x48312c);
 
-export const GROVE_NEAR_MAX = 230;
-export const GROVE_FAR_MIN = 120;
-export const GROVE_FADE_NEAR_START = 156;
-export const GROVE_FADE_NEAR_END = 212;
-export const GROVE_FADE_FAR_START = 154;
-export const GROVE_FADE_FAR_END = 211;
+export const GROVE_NEAR_MAX = 99999; // no visible pop-in limit
+export const GROVE_FAR_MIN = 0;
+export const GROVE_FADE_NEAR_START = 99999;
+export const GROVE_FADE_NEAR_END = 99999;
+export const GROVE_FADE_FAR_START = 0;
+export const GROVE_FADE_FAR_END = 0;
 
 function pad(m: Shapes, r: Rand, p: V, scale: number, col: V, away: V): void {
   for (let i = 0; i < 5; i++) {
@@ -100,10 +102,45 @@ function makeBillboardGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+function makeBlocks(items: GroveInstance[], cell: number): Block[] {
+  const map = new Map<string, Block>();
+  for (let i = 0; i < items.length; i++) {
+    const t = items[i];
+    const kx = Math.floor(t.p.x / cell);
+    const kz = Math.floor(t.p.z / cell);
+    const key = kx + "," + kz;
+    let b = map.get(key);
+    if (!b) { b = { cx: (kx + 0.5) * cell, cy: 0, cz: (kz + 0.5) * cell, r: 0, items: [] }; map.set(key, b); }
+    b.items.push(i);
+  }
+  const blocks: Block[] = [];
+  for (const b of map.values()) {
+    let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const idx of b.items) {
+      const t = items[idx];
+      const y = t.p.y + 10 * t.size;
+      const r = 12 * t.size;
+      if (t.p.x - r < minX) minX = t.p.x - r;
+      if (t.p.x + r > maxX) maxX = t.p.x + r;
+      if (y - r < minY) minY = y - r;
+      if (y + r > maxY) maxY = y + r;
+      if (t.p.z - r < minZ) minZ = t.p.z - r;
+      if (t.p.z + r > maxZ) maxZ = t.p.z + r;
+    }
+    b.cx = (minX + maxX) * 0.5; b.cy = (minY + maxY) * 0.5; b.cz = (minZ + maxZ) * 0.5;
+    const dx = maxX - b.cx, dy = maxY - b.cy, dz = maxZ - b.cz;
+    b.r = Math.sqrt(dx*dx + dy*dy + dz*dz) + 40; // generous margin
+    blocks.push(b);
+  }
+  return blocks;
+}
+
 export class Grove {
   readonly land: Land;
   readonly nearTrees: GroveInstance[] = [];
   readonly distant: GroveInstance[] = [];
+  readonly nearBlocks: Block[] = [];
+  readonly farBlocks: Block[] = [];
 
   readonly nearMeshes: THREE.InstancedMesh[] = [];
   readonly nearAttrs: { origin: THREE.InstancedBufferAttribute; tint: THREE.InstancedBufferAttribute; seed: THREE.InstancedBufferAttribute; max: number; }[] = [];
@@ -112,11 +149,12 @@ export class Grove {
   readonly farTint: THREE.InstancedBufferAttribute;
   readonly farSeed: THREE.InstancedBufferAttribute;
 
-  readonly maxFar = 6000;
+  maxFar = 0;
   readonly group = new THREE.Group();
   readonly density: number;
   showNear = true;
   showFar = true;
+  cull = true;
 
   constructor(
     land: Land,
@@ -128,6 +166,9 @@ export class Grove {
     this.density = Math.max(0.25, Math.min(1, density));
 
     this.placeTrees();
+    this.maxFar = this.distant.length;
+    this.nearBlocks.push(...makeBlocks(this.nearTrees, 260));
+    this.farBlocks.push(...makeBlocks(this.distant, 235));
 
     // Near meshes: one per type
     const perType = [0,0,0,0];
@@ -241,7 +282,7 @@ export class Grove {
         const pine = rng.f() < .227 + .66 * alt + .41 * M.n(x * .0032, z * .0032);
         const size = rng.range(.46, 1.29) * (1 - .29 * alt) * (1 + .326 * M.s(765, 3018, dist));
         const col = pine ? rng.color(0x162c26, 0x526735) : this.color(rng, M.s(.47, .73, M.n(x * .00143 + 10, z * .0021)));
-        if (this.distant.length < this.maxFar) this.distant.push({ p: new V(x, h - 2.1 * size, z), size, col, a: rng.range(0, M.Tau), kind: pine ? 2 : 1, seed: rng.f(), type: -1, rnd: rng.f() });
+        this.distant.push({ p: new V(x, h - 2.1 * size, z), size, col, a: rng.range(0, M.Tau), kind: pine ? 2 : 1, seed: rng.f(), type: -1, rnd: rng.f() });
 
         const spread = M.s(.31, .64, cluster) * M.s(5100, 2500, dist);
         const neighbours = Math.floor(seedlings.f() + spread * 1.65 * d);
@@ -253,7 +294,7 @@ export class Grove {
           if (M.abs(uu - Journey.route(ww)) < (ww < 900 ? 42 : 29) && ww < 1850) continue;
           const size2 = size * seedlings.range(.51, .931);
           const shade = col.scale(seedlings.range(.741, 1.184));
-          if (this.distant.length < this.maxFar) this.distant.push({ p: new V(uu, y - 1.51 * size2, ww), size: size2, col: shade, a: seedlings.f() * M.Tau, kind: pine ? 2 : 1, seed: seedlings.f(), type: -1, rnd: seedlings.f() });
+          this.distant.push({ p: new V(uu, y - 1.51 * size2, ww), size: size2, col: shade, a: seedlings.f() * M.Tau, kind: pine ? 2 : 1, seed: seedlings.f(), type: -1, rnd: seedlings.f() });
         }
       }
     }
@@ -269,6 +310,9 @@ export class Grove {
   private readonly _sphere = new Sphere();
   private readonly _lastCam = new Vector3(Infinity, Infinity, Infinity);
   private _lastProj = new Float32Array(16);
+
+  /** Visible instance counts after last prepare (for HUD/debug). */
+  readonly visible = { near: 0, far: 0, nearBlocks: 0, farBlocks: 0, culled: true };
 
   prepare(camera: THREE.Camera): void {
     // Read camera matrices only; never mutate camera (main manages matrices/X-flip manually).
@@ -295,63 +339,71 @@ export class Grove {
 
     this._projScreen.multiplyMatrices((camera as any).projectionMatrix, (camera as any).matrixWorldInverse);
     this._frustum.setFromProjectionMatrix(this._projScreen);
+    this.visible.culled = this.cull;
 
-    // Near trees: actual camera frustum cull with margin. Keep overlap with far (fade in shader).
+    // Near trees (detailed maples): block-culled by frustum only, no distance pop.
     const counts = [0,0,0,0];
-    if (this.showNear) {
-    for (const t of this.nearTrees) {
-      const dx = t.p.x - camPos.x;
-      const dy = t.p.y - camPos.y;
-      const dz = t.p.z - camPos.z;
-      const dist2 = dx*dx + dy*dy + dz*dz;
-      if (dist2 > GROVE_NEAR_MAX * GROVE_NEAR_MAX) continue;
-      this._sphere.center.set(t.p.x, t.p.y + 8 * t.size, t.p.z);
-      this._sphere.radius = 14 * t.size;
-      if (!this._frustum.intersectsSphere(this._sphere)) continue;
+    let nearBlocksVisible = 0;
+    const pushNear = (t: GroveInstance) => {
       const ti = t.type % TYPES;
       const a = this.nearAttrs[ti];
       const n = counts[ti];
-      if (n >= a.max) continue;
+      if (n >= a.max) return;
       const o = n * 4;
       a.origin.array[o] = t.p.x; a.origin.array[o+1] = t.p.y; a.origin.array[o+2] = t.p.z; a.origin.array[o+3] = t.size;
       a.tint.array[o] = t.col.x; a.tint.array[o+1] = t.col.y; a.tint.array[o+2] = t.col.z; a.tint.array[o+3] = t.a;
       a.seed.array[o] = t.seed; a.seed.array[o+1] = t.rnd; a.seed.array[o+2] = t.kind; a.seed.array[o+3] = t.rnd;
       counts[ti] = n + 1;
+    };
+    if (this.showNear) {
+      for (const b of this.nearBlocks) {
+        if (this.cull) {
+          this._sphere.center.set(b.cx, b.cy, b.cz); this._sphere.radius = b.r;
+          if (!this._frustum.intersectsSphere(this._sphere)) continue;
+        }
+        nearBlocksVisible++;
+        for (const idx of b.items) pushNear(this.nearTrees[idx]);
+      }
     }
-    }
+    let nearTotal = 0;
     for (let i = 0; i < TYPES; i++) {
       this.nearMeshes[i].count = counts[i];
       this.nearAttrs[i].origin.needsUpdate = true;
       this.nearAttrs[i].tint.needsUpdate = true;
       this.nearAttrs[i].seed.needsUpdate = true;
       this.nearMeshes[i].visible = counts[i] > 0;
+      nearTotal += counts[i];
     }
+    this.visible.near = nearTotal;
+    this.visible.nearBlocks = nearBlocksVisible;
 
-    // Distant trees: actual frustum cull. Overlap with near (140-230m) and dithered fade in shader.
+    // Distant trees (cheap billboards): block-culled by frustum only, no distance pop.
     let fn = 0;
-    if (this.showFar) {
-    for (let i = 0; i < this.distant.length && fn < this.maxFar; i++) {
-      const t = this.distant[i];
-      const dx = t.p.x - camPos.x;
-      const dy = (t.p.y + 10 * t.size) - camPos.y;
-      const dz = t.p.z - camPos.z;
-      const dist2 = dx*dx + dy*dy + dz*dz;
-      if (dist2 > 5200 * 5200) continue;
-      if (dist2 < GROVE_FAR_MIN * GROVE_FAR_MIN) continue; // overlap below this handled by near + shader fade
-      this._sphere.center.set(t.p.x, t.p.y + 12 * t.size, t.p.z);
-      this._sphere.radius = 18 * t.size;
-      if (!this._frustum.intersectsSphere(this._sphere)) continue;
+    let farBlocksVisible = 0;
+    const pushFar = (t: GroveInstance) => {
+      if (fn >= this.maxFar) return;
       const o = fn * 4;
       this.farOrigin.array[o] = t.p.x; this.farOrigin.array[o+1] = t.p.y; this.farOrigin.array[o+2] = t.p.z; this.farOrigin.array[o+3] = t.size;
       this.farTint.array[o] = t.col.x; this.farTint.array[o+1] = t.col.y; this.farTint.array[o+2] = t.col.z; this.farTint.array[o+3] = t.a;
       this.farSeed.array[o] = t.kind; this.farSeed.array[o+1] = t.seed; this.farSeed.array[o+2] = 0; this.farSeed.array[o+3] = t.rnd;
       fn++;
-    }
+    };
+    if (this.showFar) {
+      for (const b of this.farBlocks) {
+        if (this.cull) {
+          this._sphere.center.set(b.cx, b.cy, b.cz); this._sphere.radius = b.r;
+          if (!this._frustum.intersectsSphere(this._sphere)) continue;
+        }
+        farBlocksVisible++;
+        for (const idx of b.items) pushFar(this.distant[idx]);
+      }
     }
     this.farMesh.count = fn;
     this.farOrigin.needsUpdate = true;
     this.farTint.needsUpdate = true;
     this.farSeed.needsUpdate = true;
     this.farMesh.visible = fn > 0;
+    this.visible.far = fn;
+    this.visible.farBlocks = farBlocksVisible;
   }
 }

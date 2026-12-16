@@ -3,7 +3,7 @@ import { MeshBasicNodeMaterial, DoubleSide } from "three/webgpu";
 import {
   abs, attribute, clamp, cos, dot, float, Fn, If, Discard,
   mix, normalize, positionLocal, sin, texture, uniform, vec2, vec3, vec4,
-  instancedBufferAttribute, positionWorld, screenCoordinate, fract, cameraPosition,
+  instancedBufferAttribute,
 } from "three/tsl";
 import { SUN_DIR } from "./common.ts";
 
@@ -53,11 +53,6 @@ export function createGroveNearMaterial(leavesTex: any, originAttr: any, tintAtt
     const leaf = texture(leavesTex, uv);
     If(isLeaf.and(leaf.a.lessThan(0.38)), () => { Discard(); });
 
-    // Dithered LOD fade (overlaps with far trees around 156-212m).
-    const dist = positionWorld.distance(cameraPosition);
-    const lod = clamp(float(212.0).sub(dist).div(56.0), float(0), float(1));
-    const dither = fract(float(52.9829189).mul(fract(screenCoordinate.x.mul(0.06711056).add(screenCoordinate.y.mul(0.00583715)))));
-    If(lod.lessThan(1.0).and(lod.lessThan(dither)), () => { Discard(); });
 
     const n = nNode;
     const ndl = clamp(dot(n, SUN_DIR), float(0), float(1));
@@ -104,11 +99,6 @@ export function createGroveFarMaterial(mapleTex: any, firTex: any, originAttr: a
     const a = kindFir.select(aFir, aMaple);
     If(a.a.lessThan(0.38), () => { Discard(); });
 
-    // Dithered fade-in to overlap with near trees (original ease(154,211,distanceTo)).
-    const dist = positionWorld.distance(cameraPosition);
-    const fade = clamp(dist.sub(154.0).div(57.0), float(0), float(1));
-    const dither = fract(float(52.9829189).mul(fract(screenCoordinate.x.mul(0.06711056).add(screenCoordinate.y.mul(0.00583715)))));
-    If(fade.lessThan(1.0).and(fade.lessThan(dither)), () => { Discard(); });
 
     const n = normalize(vec3(0, 1, 0.2));
     const ndl = clamp(dot(n, SUN_DIR), float(0), float(1));

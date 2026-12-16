@@ -44,6 +44,7 @@ async function boot(): Promise<void> {
   const enableTrees = paramOn("trees") && !params.has("notrees");
   const enableTreesNear = paramOn("treesnear") && !params.has("notreesnear");
   const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
+  const enableTreeCull = paramOn("treecull") && !params.has("notreecull");
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || "0.5") || 0.5));
   const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
 
@@ -350,7 +351,9 @@ async function boot(): Promise<void> {
       fpsTimer = now;
       const p = camera.position;
       const mode = debug ? "debug fly" : flight ? FlightState[flight.mode] : "loading";
-      const flags = `scale=${renderScale} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} dragonUpd=${enableDragonUpdate?1:0}`;
+      const g = grove?.visible;
+      const treeInfo = g ? ` treesN=${g.near}/${grove!.nearTrees.length} treesF=${g.far}/${grove!.distant.length} tcull=${g.culled?1:0}` : '';
+      const flags = `scale=${renderScale} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
         : `${mode} · Space takeoff/tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
@@ -386,6 +389,7 @@ async function boot(): Promise<void> {
       );
       grove.showNear = enableTreesNear;
       grove.showFar = enableTreesFar;
+      grove.cull = enableTreeCull;
       scene.add(grove.group);
     }
 
