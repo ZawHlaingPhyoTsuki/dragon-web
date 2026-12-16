@@ -130,8 +130,10 @@ export class Breath {
     this.prevMouth = mouth;
 
     const blast = this.blast;
-    if (blast > 0) this.emit(dt, blast, from, mouth, dir, carry);
+    // Move existing particles first, then spawn: new puffs must start at the
+    // mouth, not one frame's travel (metres at jet speed) in front of it.
     this.simulate(dt);
+    if (blast > 0) this.emit(dt, blast, from, mouth, dir, carry);
     this.upload();
   }
 
@@ -156,16 +158,25 @@ export class Breath {
       const f = this.rng.f();
       const p0 = V.lerp(to, from, f);
       const d = this.cone(dir, 0.075 + 0.05 * this.rng.f());
-      const speed = JetSpeed * (0.8 + 0.35 * this.rng.f()) * (0.6 + 0.4 * blast);
-      const v = carry.scale(0.92).add(d.scale(speed));
-      const i = this.flames.spawn(p0, v, this.rng.range(0.6, 1.05), this.rng.range(0.2, 0.35), this.rng.range(1.9, 3.3), this.rng.f(), 0);
+      // A share of slow puffs keeps the stream solid right from the lips.
+      const slow = this.rng.f() < 0.3;
+      const speed = JetSpeed * (slow ? this.rng.range(0.15, 0.5) : this.rng.range(0.8, 1.15)) * (0.6 + 0.4 * blast);
+      const v = carry.add(d.scale(speed));
+      const life = slow ? this.rng.range(0.25, 0.5) : this.rng.range(0.6, 1.05);
+      const i = this.flames.spawn(p0, v, life, this.rng.range(0.3, 0.45), slow ? this.rng.range(0.9, 1.5) : this.rng.range(1.9, 3.3), this.rng.f(), 0);
       if (i >= 0) this.advance(this.flames, i, f * dt);
+    }
+    // One-frame flare on the lips so the fire visibly starts between the jaws.
+    for (let k = 0; k < 2; k++) {
+      this.flames.spawn(to.add(dir.scale(0.4 * k)), carry, 1e-3, 0.5 + 0.2 * k, 0.5 + 0.2 * k, this.rng.f(), 0);
     }
     while (this.emberDebt >= 1) {
       this.emberDebt -= 1;
       const d = this.cone(dir, 0.22);
       const v = carry.scale(0.9).add(d.scale(JetSpeed * this.rng.range(0.45, 0.9)));
-      this.flames.spawn(to, v, this.rng.range(1.1, 2.3), this.rng.range(0.05, 0.11), this.rng.range(0.03, 0.07), this.rng.f(), 1);
+      const e = this.rng.f();
+      const j = this.flames.spawn(V.lerp(to, from, e), v, this.rng.range(1.1, 2.3), this.rng.range(0.05, 0.11), this.rng.range(0.03, 0.07), this.rng.f(), 1);
+      if (j >= 0) this.advance(this.flames, j, e * dt);
     }
   }
 
@@ -244,7 +255,7 @@ export class Breath {
         if (kind === 0) {
           size = pool.s0[i] + (pool.s1[i] - pool.s0[i]) * Math.sqrt(k);
           heat = 1 - Math.pow(k, 0.75);
-          alpha = M.s(0, 0.06, k) * (1 - M.s(0.55, 1, k));
+          alpha = 1 - M.s(0.55, 1, k); // full strength from the first frame
         } else if (kind === 1) {
           size = pool.s0[i] * (1 - 0.6 * k);
           heat = 1 - 0.7 * k;
