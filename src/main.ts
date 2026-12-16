@@ -120,6 +120,10 @@ async function boot(): Promise<void> {
     renderW = Math.floor(w * renderScale);
     renderH = Math.floor(h * renderScale);
     renderer.setSize(renderW, renderH, false);
+    // Stretch to the window; the initial setSize pinned a fixed pixel size,
+    // which left the canvas small after going full screen.
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
   };
   setRenderSize();
 
@@ -201,6 +205,7 @@ async function boot(): Promise<void> {
     sceneDepth.needsUpdate = true;
   };
   window.addEventListener("resize", onResize);
+  document.addEventListener("fullscreenchange", () => requestAnimationFrame(onResize));
 
   let wyrm: Wyrm | null = null;
   let breath: Breath | null = null;
