@@ -34,7 +34,8 @@ function makeCascade(size: number, width: number): Cascade {
 }
 
 export function createCascades(): [Cascade, Cascade, Cascade] {
-  return [makeCascade(2048, 54), makeCascade(2048, 312), makeCascade(3072, 2190)];
+  // perf: lower shadow res for Iris Xe (was 2048/2048/3072)
+  return [makeCascade(1024, 54), makeCascade(1024, 312), makeCascade(1536, 2190)];
 }
 
 export function updateCascade(c: Cascade, focus: THREE.Vector3, width: number): void {
@@ -102,9 +103,10 @@ export function createSunShadowNode(cascades: [Cascade, Cascade, Cascade]) {
     const outer = mix(pcf(s2tex, c.uv, c.z, float(1.0 / 3072.0)), float(1.0), float(0.382).add(border(c.uv).mul(0.618)));
     sh.assign(mix(outer, sh, f.greaterThan(0.0).not()));
     // better: stepwise like original
-    const sh2 = mix(pcf(s2tex, c.uv, c.z, float(1.0 / 3072.0)), float(1.0), float(0.382).add(border(c.uv).mul(0.618)));
-    const sh1 = mix(mix(float(0.152), float(1.0), pcf(s1tex, b.uv, b.z, float(1.0 / 2048.0))), sh2, f);
-    const sh0 = mix(pcf(s0tex, a.uv, a.z, float(1.0 / 2048.0)), sh1, t);
+    // perf: outer cascade disabled (was rendered as 3rd pass)
+    const sh2 = float(1.0);
+    const sh1 = mix(mix(float(0.152), float(1.0), pcf(s1tex, b.uv, b.z, float(1.0 / 1024.0))), sh2, f);
+    const sh0 = mix(pcf(s0tex, a.uv, a.z, float(1.0 / 1024.0)), sh1, t);
     // apply only when inside cascade
     const inside = f.lessThan(1.0).or(t.lessThan(1.0));
     return inside.select(sh0, float(1.0));

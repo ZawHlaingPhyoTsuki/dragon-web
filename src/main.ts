@@ -26,6 +26,7 @@ import { createWakeMaterial } from "./render/tsl/wake.ts";
 import { WindBells } from "./world/windbells.ts";
 import { createWindBellsMaterial } from "./render/tsl/windbells.ts";
 import { createPostMaterial } from "./render/tsl/post.ts";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { GameAudio } from "./audio/audio.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
@@ -484,7 +485,7 @@ async function boot(): Promise<void> {
       if (drift) drift.group.visible = false;
       if (wakes) wakes.mesh.visible = false;
       if (windBells) windBells.group.visible = false;
-      for (let i = 2; i >= 0; i--) {
+      for (let i = 1; i >= 0; i--) { // perf: skip outer cascade
         scene.overrideMaterial = shadowMats[i] as any;
         renderer.setRenderTarget(cascades[i].target);
         renderer.clear();
@@ -622,20 +623,19 @@ async function boot(): Promise<void> {
 
     const solidMat = createWorldSolidMaterial(sunShadowNode, fieldTex, slateTex);
     if (enableStructures) {
-      const kingdomGroup = new THREE.Group();
-      for (const g of kingdom.groups) {
-        kingdomGroup.add(new THREE.Mesh(g.mesh.geometry, solidMat));
-      }
-      scene.add(kingdomGroup);
+      const geoms = kingdom.groups.map((g) => g.mesh.geometry).filter(Boolean);
+      const merged = geoms.length ? mergeGeometries(geoms, false) : null;
+      if (merged) scene.add(new THREE.Mesh(merged, solidMat));
     }
 
     if (enableStones) {
-      const stoneGroup = new THREE.Group();
+      const geoms: THREE.BufferGeometry[] = [];
       for (const rock of stone.rocks) {
-        stoneGroup.add(new THREE.Mesh(rock.mesh.geometry, solidMat));
-        if (rock.foliage) stoneGroup.add(new THREE.Mesh(rock.foliage.geometry, solidMat));
+        geoms.push(rock.mesh.geometry);
+        if (rock.foliage) geoms.push(rock.foliage.geometry);
       }
-      scene.add(stoneGroup);
+      const merged = geoms.length ? mergeGeometries(geoms, false) : null;
+      if (merged) scene.add(new THREE.Mesh(merged, solidMat));
     }
 
     herons = new Herons(land);
