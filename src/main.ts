@@ -272,6 +272,27 @@ async function boot(): Promise<void> {
       setHelp(false);
     }
   });
+  const fullscreenBtn = document.getElementById("fullscreen");
+  if (fullscreenBtn) {
+    const canFull = !!document.documentElement.requestFullscreen && document.fullscreenEnabled !== false;
+    if (!canFull) fullscreenBtn.style.display = "none";
+    fullscreenBtn.addEventListener("click", async () => {
+      fullscreenBtn.blur(); // keep Space for the game, not this button
+      try {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        else await document.documentElement.requestFullscreen();
+      } catch {
+        showCaption("Full screen isn't allowed here", 2200);
+      }
+    });
+    document.addEventListener("fullscreenchange", () => {
+      const on = !!document.fullscreenElement;
+      fullscreenBtn.classList.toggle("on", on);
+      fullscreenBtn.title = on ? "Exit full screen" : "Full screen";
+      fullscreenBtn.setAttribute("aria-label", fullscreenBtn.title);
+    });
+  }
+
   window.addEventListener("keyup", (e) => {
     keys.delete(e.code);
     if (e.code === "Space") spaceFire = false;
