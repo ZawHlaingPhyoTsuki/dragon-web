@@ -14,9 +14,13 @@ import { Stone } from "./world/stone.ts";
 import { Herons } from "./world/herons.ts";
 import { Grove } from "./world/grove.ts";
 import { createGroveNearMaterial, createGroveFarMaterial } from "./render/tsl/grove.ts";
-import { makeLeavesTexture, makeTreeTexture, makeGrassTexture } from "./world/botanical.ts";
+import { makeLeavesTexture, makeTreeTexture, makeGrassTexture, makeFallingTexture } from "./world/botanical.ts";
 import { Meadow } from "./world/meadow.ts";
 import { createMeadowMaterial } from "./render/tsl/meadow.ts";
+import { Cataracts } from "./world/cataracts.ts";
+import { createFallsMaterial, createSprayMaterial } from "./render/tsl/falls.ts";
+import { Drift } from "./world/drift.ts";
+import { createDriftMaterial } from "./render/tsl/drift.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
@@ -48,6 +52,8 @@ async function boot(): Promise<void> {
   const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
   const enableTreeCull = paramOn("treecull") && !params.has("notreecull");
   const enableGrass = paramOn("grass") && !params.has("nograss");
+  const enableFalls = paramOn("falls") && !params.has("nofalls");
+  const enableDrift = paramOn("drift") && !params.has("nodrift");
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || "0.5") || 0.5));
   const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
 
@@ -133,6 +139,8 @@ async function boot(): Promise<void> {
   let herons: Herons | null = null;
   let grove: Grove | null = null;
   let meadow: Meadow | null = null;
+  let cataracts: Cataracts | null = null;
+  let drift: Drift | null = null;
   const keys = new Set<string>();
   let mouseDown = false;
   let lastMouseX = 0;
@@ -220,6 +228,8 @@ async function boot(): Promise<void> {
           if (m?.timeUniform) m.timeUniform.value = now * 0.001;
         }
       }
+      if (cataracts) cataracts.update(now * 0.001);
+      if (drift) { const m:any = drift.mat; if (m?.timeUniform) m.timeUniform.value = now * 0.001; }
     } else if (flight) {
       const inp = readInput();
       flight.step(inp, dt);
@@ -253,6 +263,14 @@ async function boot(): Promise<void> {
           if (m?.aheadUniform) { m.aheadUniform.value.set(flight.pose.axis.f.x, flight.pose.axis.f.y, flight.pose.axis.f.z); }
           if (m?.windUniform) { m.windUniform.value = flight.Skimming > 0.01 ? 1 : 0; }
         }
+      }
+      if (cataracts) cataracts.update(now * 0.001);
+      if (drift) {
+        const m: any = drift.mat;
+        if (m?.timeUniform) m.timeUniform.value = now * 0.001;
+        if (m?.beastUniform) { m.beastUniform.value.set(flight.pose.p.x, flight.pose.p.y, flight.pose.p.z); }
+        if (m?.aheadUniform) { m.aheadUniform.value.set(flight.pose.axis.f.x, flight.pose.axis.f.y, flight.pose.axis.f.z); }
+        if (m?.windUniform) { m.windUniform.value = flight.Skimming > 0.01 ? 1 : 0; }
       }
     } else {
       // before flight is ready keep debug-style view
@@ -309,9 +327,13 @@ async function boot(): Promise<void> {
       const wasRiverVisible = river.visible;
       const wasGroveVisible = grove ? grove.group.visible : false;
       const wasMeadowVisible = meadow ? meadow.group.visible : false;
+      const wasFallsVisible = cataracts ? cataracts.group.visible : false;
+      const wasDriftVisible = drift ? drift.group.visible : false;
       river.visible = false;
       if (grove) grove.group.visible = false; // trees out of reflection pass for now
       if (meadow) meadow.group.visible = false;
+      if (cataracts) cataracts.group.visible = false;
+      if (drift) drift.group.visible = false;
       renderer.setRenderTarget(reflectionRT);
       renderer.clear();
       renderer.render(scene, reflectionCamera);
@@ -319,6 +341,8 @@ async function boot(): Promise<void> {
       river.visible = wasRiverVisible;
       if (grove) grove.group.visible = wasGroveVisible;
       if (meadow) meadow.group.visible = wasMeadowVisible;
+      if (cataracts) cataracts.group.visible = wasFallsVisible;
+      if (drift) drift.group.visible = wasDriftVisible;
       mirrorMode.value = 0;
     }
 
@@ -346,6 +370,8 @@ async function boot(): Promise<void> {
       if (herons) herons.mesh.visible = false;
       if (grove) grove.group.visible = false; // trees out of shadow pass for now
       if (meadow) meadow.group.visible = false;
+      if (cataracts) cataracts.group.visible = false;
+      if (drift) drift.group.visible = false;
       for (let i = 2; i >= 0; i--) {
         scene.overrideMaterial = shadowMats[i] as any;
         renderer.setRenderTarget(cascades[i].target);
@@ -359,6 +385,8 @@ async function boot(): Promise<void> {
       if (herons) herons.mesh.visible = true;
       if (grove) grove.group.visible = true;
       if (meadow) meadow.group.visible = true;
+      if (cataracts) cataracts.group.visible = true;
+      if (drift) drift.group.visible = true;
     }
 
     sky.position.copy(camera.position);
@@ -425,6 +453,19 @@ async function boot(): Promise<void> {
       const grassTex = makeGrassTexture();
       meadow = new Meadow(land, kingdom.paths, (_lod, root, tint, seed) => createMeadowMaterial(grassTex, root, tint, seed));
       scene.add(meadow.group);
+    }
+
+    if (enableFalls) {
+      loadingDetail.textContent = "Building cataracts...";
+      cataracts = new Cataracts(stone.falls, () => createFallsMaterial(), (pos,vel,seed) => createSprayMaterial(pos, vel, seed));
+      scene.add(cataracts.group);
+    }
+
+    if (enableDrift) {
+      loadingDetail.textContent = "Building drift...";
+      const leafTex = makeFallingTexture();
+      drift = new Drift(land, grove ? grove.nearTrees : [], (p,c,v) => createDriftMaterial(leafTex,p,c,v));
+      scene.add(drift.group);
     }
 
     loadingDetail.textContent = "Uploading terrain geometry...";
