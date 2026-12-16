@@ -14,7 +14,9 @@ import { Stone } from "./world/stone.ts";
 import { Herons } from "./world/herons.ts";
 import { Grove } from "./world/grove.ts";
 import { createGroveNearMaterial, createGroveFarMaterial } from "./render/tsl/grove.ts";
-import { makeLeavesTexture, makeTreeTexture } from "./world/botanical.ts";
+import { makeLeavesTexture, makeTreeTexture, makeGrassTexture } from "./world/botanical.ts";
+import { Meadow } from "./world/meadow.ts";
+import { createMeadowMaterial } from "./render/tsl/meadow.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
@@ -45,6 +47,7 @@ async function boot(): Promise<void> {
   const enableTreesNear = paramOn("treesnear") && !params.has("notreesnear");
   const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
   const enableTreeCull = paramOn("treecull") && !params.has("notreecull");
+  const enableGrass = paramOn("grass") && !params.has("nograss");
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || "0.5") || 0.5));
   const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
 
@@ -129,6 +132,7 @@ async function boot(): Promise<void> {
   let flight: Flight | null = null;
   let herons: Herons | null = null;
   let grove: Grove | null = null;
+  let meadow: Meadow | null = null;
   const keys = new Set<string>();
   let mouseDown = false;
   let lastMouseX = 0;
@@ -209,6 +213,13 @@ async function boot(): Promise<void> {
         if (enableDragonUpdate) wyrm.animate(pose);
       }
       if (grove) grove.prepare(camera);
+      if (meadow) {
+        meadow.prepare(camera);
+        for (const mesh of meadow.meshes) {
+          const m: any = mesh.material;
+          if (m?.timeUniform) m.timeUniform.value = now * 0.001;
+        }
+      }
     } else if (flight) {
       const inp = readInput();
       flight.step(inp, dt);
@@ -233,6 +244,16 @@ async function boot(): Promise<void> {
       if (wyrm && enableDragonUpdate) wyrm.animate(flight.pose);
       if (herons) herons.prepare(flight.pose);
       if (grove) grove.prepare(camera);
+      if (meadow) {
+        meadow.prepare(camera);
+        for (const mesh of meadow.meshes) {
+          const m: any = mesh.material;
+          if (m?.timeUniform) m.timeUniform.value = now * 0.001;
+          if (m?.beastUniform) { m.beastUniform.value.set(flight.pose.p.x, flight.pose.p.y, flight.pose.p.z); }
+          if (m?.aheadUniform) { m.aheadUniform.value.set(flight.pose.axis.f.x, flight.pose.axis.f.y, flight.pose.axis.f.z); }
+          if (m?.windUniform) { m.windUniform.value = flight.Skimming > 0.01 ? 1 : 0; }
+        }
+      }
     } else {
       // before flight is ready keep debug-style view
       fly.update(dt);
@@ -287,14 +308,17 @@ async function boot(): Promise<void> {
       }
       const wasRiverVisible = river.visible;
       const wasGroveVisible = grove ? grove.group.visible : false;
+      const wasMeadowVisible = meadow ? meadow.group.visible : false;
       river.visible = false;
       if (grove) grove.group.visible = false; // trees out of reflection pass for now
+      if (meadow) meadow.group.visible = false;
       renderer.setRenderTarget(reflectionRT);
       renderer.clear();
       renderer.render(scene, reflectionCamera);
       renderer.setRenderTarget(null);
       river.visible = wasRiverVisible;
       if (grove) grove.group.visible = wasGroveVisible;
+      if (meadow) meadow.group.visible = wasMeadowVisible;
       mirrorMode.value = 0;
     }
 
@@ -321,6 +345,7 @@ async function boot(): Promise<void> {
       river.visible = false;
       if (herons) herons.mesh.visible = false;
       if (grove) grove.group.visible = false; // trees out of shadow pass for now
+      if (meadow) meadow.group.visible = false;
       for (let i = 2; i >= 0; i--) {
         scene.overrideMaterial = shadowMats[i] as any;
         renderer.setRenderTarget(cascades[i].target);
@@ -333,6 +358,7 @@ async function boot(): Promise<void> {
       river.visible = true;
       if (herons) herons.mesh.visible = true;
       if (grove) grove.group.visible = true;
+      if (meadow) meadow.group.visible = true;
     }
 
     sky.position.copy(camera.position);
@@ -353,7 +379,8 @@ async function boot(): Promise<void> {
       const mode = debug ? "debug fly" : flight ? FlightState[flight.mode] : "loading";
       const g = grove?.visible;
       const treeInfo = g ? ` treesN=${g.near}/${grove!.nearTrees.length} treesF=${g.far}/${grove!.distant.length} tcull=${g.culled?1:0}` : '';
-      const flags = `scale=${renderScale} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}`;
+      const grassInfo = meadow ? ` grass=${meadow.visible.count}/${meadow.instances.length}` : '';
+      const flags = `scale=${renderScale} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
         : `${mode} · Space takeoff/tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
@@ -391,6 +418,13 @@ async function boot(): Promise<void> {
       grove.showFar = enableTreesFar;
       grove.cull = enableTreeCull;
       scene.add(grove.group);
+    }
+
+    if (enableGrass) {
+      loadingDetail.textContent = "Growing meadow...";
+      const grassTex = makeGrassTexture();
+      meadow = new Meadow(land, kingdom.paths, (_lod, root, tint, seed) => createMeadowMaterial(grassTex, root, tint, seed));
+      scene.add(meadow.group);
     }
 
     loadingDetail.textContent = "Uploading terrain geometry...";
