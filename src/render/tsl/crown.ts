@@ -1,4 +1,4 @@
-import { DataTexture, RepeatWrapping, MeshBasicNodeMaterial } from "three/webgpu";
+import { DataTexture, RepeatWrapping, MeshBasicNodeMaterial, DoubleSide } from "three/webgpu";
 import {
   abs, attribute, clamp, cos, dot, float, fract, length, max, mix, normalize,
   normalWorld, pow, sin, smoothstep, texture, uniform, vec2, vec3,
@@ -17,7 +17,7 @@ function sampleField(fieldTex: DataTexture, uv: N) {
 
 export function createCrownMaterial(fieldTex: DataTexture): MeshBasicNodeMaterial {
   fieldTex.wrapS = fieldTex.wrapT = RepeatWrapping;
-  const mat = new MeshBasicNodeMaterial();
+  const mat = new MeshBasicNodeMaterial({ side: DoubleSide });
   const time = uniform(0);
   const a = (name: string): any => attribute(name);
 

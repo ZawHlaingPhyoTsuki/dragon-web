@@ -142,12 +142,23 @@ async function boot(): Promise<void> {
       const inp = readInput();
       flight.step(inp, dt);
       const c = flight.camera;
-      camera.position.set(c.p.x, c.p.y, c.p.z);
-      const look = c.p.add(c.axis.f);
-      camera.up.set(c.axis.u.x, c.axis.u.y, c.axis.u.z);
-      camera.lookAt(look.x, look.y, look.z);
+      // Ported camera is D3D left-handed (r,u,f). Map to Three.js view by using
+      // (r,u,-f) as the camera world basis (camera looks along -localZ), then
+      // flip projection X to convert left-handed winding/screen to right-handed.
+      // This keeps sim coords unchanged and preserves left/right (no mirroring).
+      camera.matrixAutoUpdate = false;
+      camera.matrixWorldAutoUpdate = false;
+      camera.matrixWorld.makeBasis(
+        new THREE.Vector3(c.axis.r.x, c.axis.r.y, c.axis.r.z),
+        new THREE.Vector3(c.axis.u.x, c.axis.u.y, c.axis.u.z),
+        new THREE.Vector3(-c.axis.f.x, -c.axis.f.y, -c.axis.f.z),
+      );
+      camera.matrixWorld.setPosition(c.p.x, c.p.y, c.p.z);
+      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
       camera.fov = c.fov;
       camera.updateProjectionMatrix();
+      camera.projectionMatrix.elements[0] *= -1;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       if (wyrm) wyrm.animate(flight.pose);
     } else {
       // before flight is ready keep debug-style view

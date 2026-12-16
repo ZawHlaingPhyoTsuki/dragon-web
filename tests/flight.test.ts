@@ -104,4 +104,25 @@ describe("Flight", () => {
     for (let i = 0; i < 400; i++) f.step(inp, 1 / 60);
     expect(f.mode).toBe(FlightState.Free);
   }, 60000);
+
+  it("A/D bank sign: negative bank turns left (yaw decreases), positive turns right", () => {
+    function yawAfter(bank: number): number {
+      const land = new Land();
+      const f = new Flight(land, null, null, null);
+      f.takeOff();
+      const warm = emptyInput();
+      for (let i = 0; i < 400; i++) f.step(warm, 1 / 60); // reach free flight
+      expect(f.mode).toBe(FlightState.Free);
+      const yaw0 = f.pose.yaw;
+      const inp = emptyInput();
+      inp.bank = bank;
+      inp.drive = 0.3;
+      for (let i = 0; i < 120; i++) f.step(inp, 1 / 60);
+      return f.pose.yaw - yaw0;
+    }
+    const left = yawAfter(-1);  // A / ArrowLeft
+    const right = yawAfter(1);  // D / ArrowRight
+    expect(left).toBeLessThan(0);
+    expect(right).toBeGreaterThan(0);
+  }, 60000);
 });
