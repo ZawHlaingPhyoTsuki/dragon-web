@@ -1,4 +1,5 @@
 import * as THREE from "three/webgpu";
+import { Frustum, Matrix4, Vector3, Sphere } from "three/webgpu";
 import { M, V, Rand } from "../core/geometry.ts";
 import { Shapes } from "./shapes.ts";
 import { Journey } from "../flight/journey.ts";
@@ -11,6 +12,13 @@ export type GroveInstance = {
 
 const TYPES = 4;
 const BARK = V.hex(0x48312c);
+
+export const GROVE_NEAR_MAX = 230;
+export const GROVE_FAR_MIN = 120;
+export const GROVE_FADE_NEAR_START = 156;
+export const GROVE_FADE_NEAR_END = 212;
+export const GROVE_FADE_FAR_START = 154;
+export const GROVE_FADE_FAR_END = 211;
 
 function pad(m: Shapes, r: Rand, p: V, scale: number, col: V, away: V): void {
   for (let i = 0; i < 5; i++) {
@@ -107,6 +115,8 @@ export class Grove {
   readonly maxFar = 6000;
   readonly group = new THREE.Group();
   readonly density: number;
+  showNear = true;
+  showFar = true;
 
   constructor(
     land: Land,
@@ -254,20 +264,50 @@ export class Grove {
     return this.nearTrees.map((t) => new Bound(t.p, .643 * t.size, t.size * 11.58));
   }
 
-  prepare(cameraPos: V, cameraDir: V): void {
-    // Near trees: cull by distance and rough front cone
-    const counts = [0,0,0,0];
-    for (const t of this.nearTrees) {
-      const dx = t.p.x - cameraPos.x;
-      const dy = t.p.y - cameraPos.y;
-      const dz = t.p.z - cameraPos.z;
-      const dist2 = dx*dx + dy*dy + dz*dz;
-      if (dist2 > 260 * 260) continue;
-      // rough front/near cull
-      if (dist2 > 80*80) {
-        const z = dx*cameraDir.x + dy*cameraDir.y + dz*cameraDir.z;
-        if (z < -40) continue;
+  private readonly _projScreen = new Matrix4();
+  private readonly _frustum = new Frustum();
+  private readonly _sphere = new Sphere();
+  private readonly _lastCam = new Vector3(Infinity, Infinity, Infinity);
+  private _lastProj = new Float32Array(16);
+
+  prepare(camera: THREE.Camera): void {
+    // Read camera matrices only; never mutate camera (main manages matrices/X-flip manually).
+    const camPos = (camera as any).matrixWorld?.elements
+      ? { x: (camera as any).matrixWorld.elements[12], y: (camera as any).matrixWorld.elements[13], z: (camera as any).matrixWorld.elements[14] }
+      : camera.position;
+    const dxm = camPos.x - this._lastCam.x;
+    const dym = camPos.y - this._lastCam.y;
+    const dzm = camPos.z - this._lastCam.z;
+    const pm = (camera as any).projectionMatrix?.elements as number[] | undefined;
+    const vm = (camera as any).matrixWorldInverse?.elements as number[] | undefined;
+    let changed = dxm*dxm + dym*dym + dzm*dzm > 0.25*0.25;
+    if (!changed && pm && vm) {
+      for (let i = 0; i < 16; i++) {
+        const v = pm[i] + vm[i];
+        if (Math.abs(v - this._lastProj[i]) > 1e-4) { changed = true; break; }
       }
+    } else if (!pm || !vm) {
+      changed = true;
+    }
+    if (!changed) return;
+    this._lastCam.set(camPos.x, camPos.y, camPos.z);
+    if (pm && vm) for (let i = 0; i < 16; i++) this._lastProj[i] = pm[i] + vm[i];
+
+    this._projScreen.multiplyMatrices((camera as any).projectionMatrix, (camera as any).matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._projScreen);
+
+    // Near trees: actual camera frustum cull with margin. Keep overlap with far (fade in shader).
+    const counts = [0,0,0,0];
+    if (this.showNear) {
+    for (const t of this.nearTrees) {
+      const dx = t.p.x - camPos.x;
+      const dy = t.p.y - camPos.y;
+      const dz = t.p.z - camPos.z;
+      const dist2 = dx*dx + dy*dy + dz*dz;
+      if (dist2 > GROVE_NEAR_MAX * GROVE_NEAR_MAX) continue;
+      this._sphere.center.set(t.p.x, t.p.y + 8 * t.size, t.p.z);
+      this._sphere.radius = 14 * t.size;
+      if (!this._frustum.intersectsSphere(this._sphere)) continue;
       const ti = t.type % TYPES;
       const a = this.nearAttrs[ti];
       const n = counts[ti];
@@ -278,6 +318,7 @@ export class Grove {
       a.seed.array[o] = t.seed; a.seed.array[o+1] = t.rnd; a.seed.array[o+2] = t.kind; a.seed.array[o+3] = t.rnd;
       counts[ti] = n + 1;
     }
+    }
     for (let i = 0; i < TYPES; i++) {
       this.nearMeshes[i].count = counts[i];
       this.nearAttrs[i].origin.needsUpdate = true;
@@ -286,30 +327,26 @@ export class Grove {
       this.nearMeshes[i].visible = counts[i] > 0;
     }
 
-    // Distant trees: distance + rough frustum cull, with LOD by skipping far ones
+    // Distant trees: actual frustum cull. Overlap with near (140-230m) and dithered fade in shader.
     let fn = 0;
+    if (this.showFar) {
     for (let i = 0; i < this.distant.length && fn < this.maxFar; i++) {
       const t = this.distant[i];
-      const dx = t.p.x - cameraPos.x;
-      const dy = (t.p.y + 10 * t.size) - cameraPos.y;
-      const dz = t.p.z - cameraPos.z;
+      const dx = t.p.x - camPos.x;
+      const dy = (t.p.y + 10 * t.size) - camPos.y;
+      const dz = t.p.z - camPos.z;
       const dist2 = dx*dx + dy*dy + dz*dz;
       if (dist2 > 5200 * 5200) continue;
-      if (dist2 < 140 * 140) continue; // near handled by detailed maples/skip overlap
-      const z = dx*cameraDir.x + dy*cameraDir.y + dz*cameraDir.z;
-      if (z < -60) continue;
-      // coarse frustum-ish cull
-      if (dist2 > 600*600) {
-        const inv = 1 / Math.max(1, z);
-        const lx = (dx - cameraDir.x * z) * inv;
-        // very rough lateral reject
-        if (Math.abs(lx) > 1.8) continue;
-      }
+      if (dist2 < GROVE_FAR_MIN * GROVE_FAR_MIN) continue; // overlap below this handled by near + shader fade
+      this._sphere.center.set(t.p.x, t.p.y + 12 * t.size, t.p.z);
+      this._sphere.radius = 18 * t.size;
+      if (!this._frustum.intersectsSphere(this._sphere)) continue;
       const o = fn * 4;
       this.farOrigin.array[o] = t.p.x; this.farOrigin.array[o+1] = t.p.y; this.farOrigin.array[o+2] = t.p.z; this.farOrigin.array[o+3] = t.size;
       this.farTint.array[o] = t.col.x; this.farTint.array[o+1] = t.col.y; this.farTint.array[o+2] = t.col.z; this.farTint.array[o+3] = t.a;
       this.farSeed.array[o] = t.kind; this.farSeed.array[o+1] = t.seed; this.farSeed.array[o+2] = 0; this.farSeed.array[o+3] = t.rnd;
       fn++;
+    }
     }
     this.farMesh.count = fn;
     this.farOrigin.needsUpdate = true;

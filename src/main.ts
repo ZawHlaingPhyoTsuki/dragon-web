@@ -42,6 +42,8 @@ async function boot(): Promise<void> {
   const enableStructures = paramOn("structures") && !params.has("nostructures");
   const enableDragonUpdate = paramOn("dragon") && !params.has("nodragon");
   const enableTrees = paramOn("trees") && !params.has("notrees");
+  const enableTreesNear = paramOn("treesnear") && !params.has("notreesnear");
+  const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || "0.5") || 0.5));
   const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
 
@@ -205,6 +207,7 @@ async function boot(): Promise<void> {
         if (!flight) pose.time = wyrmTime;
         if (enableDragonUpdate) wyrm.animate(pose);
       }
+      if (grove) grove.prepare(camera);
     } else if (flight) {
       const inp = readInput();
       flight.step(inp, dt);
@@ -228,7 +231,7 @@ async function boot(): Promise<void> {
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       if (wyrm && enableDragonUpdate) wyrm.animate(flight.pose);
       if (herons) herons.prepare(flight.pose);
-      if (grove) grove.prepare(flight.pose.p, flight.camera.axis.f);
+      if (grove) grove.prepare(camera);
     } else {
       // before flight is ready keep debug-style view
       fly.update(dt);
@@ -381,6 +384,8 @@ async function boot(): Promise<void> {
         (_type, origin, tint, seed) => createGroveNearMaterial(leavesTex, origin, tint, seed),
         (origin, tint, seed) => createGroveFarMaterial(mapleTex, firTex, origin, tint, seed),
       );
+      grove.showNear = enableTreesNear;
+      grove.showFar = enableTreesFar;
       scene.add(grove.group);
     }
 
