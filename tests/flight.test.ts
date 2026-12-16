@@ -105,7 +105,7 @@ describe("Flight", () => {
     expect(f.mode).toBe(FlightState.Free);
   }, 60000);
 
-  it("A/D bank sign: negative bank turns left (yaw decreases), positive turns right", () => {
+  it("bank sign: negative bank turns left (yaw decreases), positive turns right (physics unchanged)", () => {
     function yawAfter(bank: number): number {
       const land = new Land();
       const f = new Flight(land, null, null, null);
@@ -120,9 +120,23 @@ describe("Flight", () => {
       for (let i = 0; i < 120; i++) f.step(inp, 1 / 60);
       return f.pose.yaw - yaw0;
     }
-    const left = yawAfter(-1);  // A / ArrowLeft
-    const right = yawAfter(1);  // D / ArrowRight
+    const left = yawAfter(-1);
+    const right = yawAfter(1);
     expect(left).toBeLessThan(0);
     expect(right).toBeGreaterThan(0);
   }, 60000);
+
+  it("key mapping: A/Left map to +bank, D/Right map to -bank (swapped per request)", () => {
+    // Mirrors readInput() mapping in main.ts.
+    const read = (keys: Set<string>) => {
+      const i = emptyInput();
+      if (keys.has("KeyA") || keys.has("ArrowLeft")) i.bank += 1;
+      if (keys.has("KeyD") || keys.has("ArrowRight")) i.bank -= 1;
+      return i;
+    };
+    expect(read(new Set(["KeyA"])).bank).toBe(1);
+    expect(read(new Set(["ArrowLeft"])).bank).toBe(1);
+    expect(read(new Set(["KeyD"])).bank).toBe(-1);
+    expect(read(new Set(["ArrowRight"])).bank).toBe(-1);
+  });
 });

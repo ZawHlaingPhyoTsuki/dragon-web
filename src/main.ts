@@ -107,8 +107,8 @@ async function boot(): Promise<void> {
 
   function readInput(): Input {
     const i = emptyInput();
-    if (keys.has("KeyA") || keys.has("ArrowLeft")) i.bank -= 1;
-    if (keys.has("KeyD") || keys.has("ArrowRight")) i.bank += 1;
+    if (keys.has("KeyA") || keys.has("ArrowLeft")) i.bank += 1;
+    if (keys.has("KeyD") || keys.has("ArrowRight")) i.bank -= 1;
     if (keys.has("KeyW") || keys.has("ArrowUp")) i.climb += 1;
     if (keys.has("KeyS") || keys.has("ArrowDown")) i.climb -= 1;
     if (keys.has("ShiftLeft") || keys.has("ShiftRight")) i.drive = 1;
