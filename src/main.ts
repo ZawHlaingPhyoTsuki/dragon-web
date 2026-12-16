@@ -25,6 +25,7 @@ import { Wakes } from "./world/wakes.ts";
 import { createWakeMaterial } from "./render/tsl/wake.ts";
 import { WindBells } from "./world/windbells.ts";
 import { createWindBellsMaterial } from "./render/tsl/windbells.ts";
+import { createPostMaterial } from "./render/tsl/post.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
@@ -55,11 +56,13 @@ async function boot(): Promise<void> {
   const enableTreesNear = paramOn("treesnear") && !params.has("notreesnear");
   const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
   const enableTreeCull = paramOn("treecull") && !params.has("notreecull");
-  const enableGrass = paramOn("grass") && !params.has("nograss");
+  const enableGrass = params.has("grass") && params.get("grass") !== "0";
   const enableFalls = paramOn("falls") && !params.has("nofalls");
   const enableDrift = paramOn("drift") && !params.has("nodrift");
   const enableWakes = paramOn("wakes") && !params.has("nowakes");
   const enableBells = paramOn("bells") && !params.has("nobells");
+  const enablePost = params.has("post") && params.get("post") !== "0";
+  const enableFog = params.has("fog") && params.get("fog") !== "0";
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || "0.5") || 0.5));
   const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
 
@@ -91,12 +94,29 @@ async function boot(): Promise<void> {
   const { renderer, backend, forcedWebGL } = handle;
   backendStatus.textContent = backend === "WebGPU" ? "WebGPU" : forcedWebGL ? "WebGL2 (forced by ?webgl)" : "WebGL2 (automatic fallback)";
   renderer.setPixelRatio(1);
+  let renderW = 1;
+  let renderH = 1;
   const setRenderSize = () => {
     const w = app.clientWidth || window.innerWidth;
     const h = app.clientHeight || window.innerHeight;
-    renderer.setSize(Math.floor(w * renderScale), Math.floor(h * renderScale), false);
+    renderW = Math.floor(w * renderScale);
+    renderH = Math.floor(h * renderScale);
+    renderer.setSize(renderW, renderH, false);
   };
   setRenderSize();
+
+  const sceneRT = new THREE.RenderTarget(renderW, renderH, { depthBuffer: true });
+  const sceneDepth = new THREE.DepthTexture(renderW, renderH);
+  sceneRT.depthTexture = sceneDepth;
+  sceneRT.texture.colorSpace = THREE.SRGBColorSpace;
+  const postMat = createPostMaterial(sceneRT.texture, sceneDepth);
+  (postMat as any).toneMapped = false;
+  (postMat as any).enableFog.value = enableFog ? 1 : 0;
+  (postMat as any).enableGrade.value = enablePost ? 1 : 0;
+  const postScene = new THREE.Scene();
+  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
+  const usePost = enablePost || enableFog;
 
   const scene = new THREE.Scene();
   const width = app.clientWidth || window.innerWidth;
@@ -137,6 +157,10 @@ async function boot(): Promise<void> {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     setRenderSize();
+    sceneRT.setSize(renderW, renderH);
+    sceneDepth.image.width = renderW;
+    sceneDepth.image.height = renderH;
+    sceneDepth.needsUpdate = true;
   };
   window.addEventListener("resize", onResize);
 
@@ -417,7 +441,14 @@ async function boot(): Promise<void> {
     }
 
     sky.position.copy(camera.position);
-    renderer.render(scene, camera);
+    if (usePost) {
+      renderer.setRenderTarget(sceneRT);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      renderer.render(postScene, postCam);
+    } else {
+      renderer.render(scene, camera);
+    }
 
     fpsFrames++;
     if (now - fpsTimer >= 250) {

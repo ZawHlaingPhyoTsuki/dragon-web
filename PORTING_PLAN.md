@@ -247,6 +247,9 @@
 5. **Verification Gate:** Check WebGL2 and WebGPU frame times through the Vermilion Wood and Gorge; tune/verify `Stand` and `Meadow` instanced buffer uploads so no driver stalls occur.
 
 ### Phase 5 — Volumetric Clouds, Atmosphere, Post-Processing & TAA
+
+**Phase 5 part 1 status (partial / off by default):** compact Atmosphere haze/fog + Grade tone curve/color grading ported to `src/render/tsl/post.ts` (manual RT + fullscreen quad). **Off by default** (`?post=1` / `?fog=1` to enable) because color grading is unfinished and currently looks washed out / low-contrast vs original; needs tuning against `Air.hlsl`. Volumetric god-rays and DOF skipped.
+
 1. Port `tsl/air.ts`:
    - `Clouds` volumetric raymarcher (`960×540` live, `Vapor` 3D sampling, dragon cloud-clearing wake).
    - `Atmosphere` screen-space contact shadows, aerial fog/mist, 10–14 step volumetric shadow-map god-rays, cloud compositing.
