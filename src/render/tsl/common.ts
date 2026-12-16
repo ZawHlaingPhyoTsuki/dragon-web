@@ -1,0 +1,34 @@
+import { clamp, dot, exp, float, max, mix, normalize, pow, vec3 } from "three/tsl";
+
+// Normalized direction matching the original scene sun (301, 318, 912).
+export const SUN_DIR = vec3(0.29752889, 0.31433285, 0.9014829);
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function skyBase(rdInput: any) {
+  const rd = normalize(rdInput);
+  const mu = clamp(dot(rd, SUN_DIR), 0.0, 1.0);
+  const y = clamp(rd.y, 0.0, 1.0);
+
+  const blue = mix(
+    vec3(0.172, 0.448, 0.661),
+    vec3(0.015, 0.068, 0.186),
+    pow(y, float(0.762)),
+  );
+  const horizon = mix(
+    vec3(0.873, 1.085, 1.22),
+    vec3(2.34, 1.167, 0.443),
+    pow(mu, float(4.2)),
+  );
+
+  const col = mix(horizon, blue, float(1).sub(exp(max(y, 0.0).mul(-7.91)))).toVar();
+  col.addAssign(
+    vec3(1.0, 0.454, 0.163).mul(
+      pow(mu, float(9))
+        .mul(0.52)
+        .add(pow(mu, float(88)).mul(1.95))
+        .add(pow(mu, float(670)).mul(3.13)),
+    ),
+  );
+  return col;
+}
+

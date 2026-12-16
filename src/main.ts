@@ -1,5 +1,7 @@
 import * as THREE from "three/webgpu";
 import { createRenderer } from "./render/Renderer.ts";
+import { createSkyDome } from "./render/sky.ts";
+import { createRiverPlane } from "./render/river.ts";
 import { loadLandInWorker } from "./world/loadLand.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 
@@ -41,7 +43,6 @@ async function boot(): Promise<void> {
         : "WebGL2 (automatic fallback)";
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x111a21);
 
   const width = app.clientWidth || window.innerWidth;
   const height = app.clientHeight || window.innerHeight;
@@ -50,6 +51,10 @@ async function boot(): Promise<void> {
 
   const fly = new FlyCamera(camera, renderer.domElement);
   fly.lookAt(0, 110, 480);
+
+  const sky = createSkyDome();
+  scene.add(sky);
+  scene.add(createRiverPlane());
 
   const sun = new THREE.DirectionalLight(0xffebd1, 2.2);
   sun.position.set(301, 318, 912);
@@ -77,6 +82,7 @@ async function boot(): Promise<void> {
     lastTime = now;
 
     fly.update(dt);
+    sky.position.copy(camera.position);
     renderer.render(scene, camera);
 
     fpsFrames++;
