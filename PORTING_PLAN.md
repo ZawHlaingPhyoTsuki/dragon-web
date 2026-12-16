@@ -222,6 +222,24 @@
 5. **Verification Gate:** Verify shadow cascades, gate collision/ducking, water reflections, and `FREE_CAMERA` cutaway dithering on both WebGPU and WebGL2.
 
 ### Phase 4 — Botanical Atlases, Foliage (`Grove` & `Meadow`), Waterfalls & Particles
+
+**Phase 4 part 1 status (Ink/Botanical/Grove, partial):** ported `Ink` (canvas RGBA atlas), `Botanical` (grass/leaves/falling/tree textures), and `Grove` placement + instanced rendering (near maple meshes by type + distant crossed-quad billboards) with a compact TSL grove shader. Tree collisions wired into `Flight` (near tree bounds). `?trees=0` disables trees; `?density=0.25..1` (default `0.5`) thins placement.
+
+**Trees left out / simplified (for now):**
+- Trees excluded from reflection and shadow passes (hidden during those passes).
+- Near maple shadow-cast variant geometry not used (no tree shadows).
+- Distant crowns use fixed 3-crossed-quad LOD (no 12/18/42 distance LOD switching); coarse frustum/distance culling only.
+- Grove shader is a simplified TSL port (no full original canopy-light/passage/BEAST cutout/water-reflection parity, no fir-specific silhouette depth tiers).
+- No depth sorting of near instances; no per-pass light-space ordering.
+- `Meadow`, waterfalls, particles, birds beyond existing herons not ported.
+
+**Remaining performance work (recorded):**
+- Dragon CPU build allocates heavily per frame (`Wyrm`/`V` objects, ~22 ms/frame CPU build measured); needs allocation-free/typed-array builder path.
+- High draw calls from separate meshes (terrain tiles, kingdom/stone pieces, per-type grove meshes) — merge/instance/cull more aggressively.
+- Shadow pass renders full scene 3×/frame (all cascades) with `scene.overrideMaterial`; reflection renders full scene; both need tighter culling/skip policy.
+- No frustum culling for kingdom/stone groups; no distance/occlusion culling beyond grove.
+- Consider lower default shadow/reflection cost on low-end GPUs (adaptive scale/quality).
+
 1. Port `Ink.cs` & `Botanical.cs` to Canvas 2D (`Grass`, `Leaves`, `Falling`, `Maple`, `Fir`).
 2. Port `Grove.cs` + `tsl/grove.ts` (`Tree` 3D maples + `Stand` `SV_VertexID`-style instanced billboards with 42/18/12 vertex LOD and front-to-back depth sorting for near crowns).
 3. Port `Meadow.cs` + `tsl/meadow.ts` (tiled grass patches, 18/12/6 vertex LOD, dragon wind-wake deformation).

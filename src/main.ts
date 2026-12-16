@@ -12,6 +12,9 @@ import { Kingdom } from "./world/kingdom.ts";
 import { createWorldSolidMaterial } from "./render/tsl/worldSolid.ts";
 import { Stone } from "./world/stone.ts";
 import { Herons } from "./world/herons.ts";
+import { Grove } from "./world/grove.ts";
+import { createGroveNearMaterial, createGroveFarMaterial } from "./render/tsl/grove.ts";
+import { makeLeavesTexture, makeTreeTexture } from "./world/botanical.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
@@ -38,6 +41,8 @@ async function boot(): Promise<void> {
   const enableStones = paramOn("stones") && !params.has("nostones");
   const enableStructures = paramOn("structures") && !params.has("nostructures");
   const enableDragonUpdate = paramOn("dragon") && !params.has("nodragon");
+  const enableTrees = paramOn("trees") && !params.has("notrees");
+  const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || "0.5") || 0.5));
   const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
 
   const app = document.getElementById("app");
@@ -120,6 +125,7 @@ async function boot(): Promise<void> {
   let wyrm: Wyrm | null = null;
   let flight: Flight | null = null;
   let herons: Herons | null = null;
+  let grove: Grove | null = null;
   const keys = new Set<string>();
   let mouseDown = false;
   let lastMouseX = 0;
@@ -222,12 +228,19 @@ async function boot(): Promise<void> {
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       if (wyrm && enableDragonUpdate) wyrm.animate(flight.pose);
       if (herons) herons.prepare(flight.pose);
+      if (grove) grove.prepare(flight.pose.p, flight.camera.axis.f);
     } else {
       // before flight is ready keep debug-style view
       fly.update(dt);
     }
 
     if ((riverTime as any)?.value !== undefined) (riverTime as any).value = now * 0.001;
+    if (grove) {
+      for (const obj of grove.group.children) {
+        const m: any = (obj as any).material;
+        if (m?.timeUniform && m.timeUniform.value !== undefined) m.timeUniform.value = now * 0.001;
+      }
+    }
 
     // Planar reflection pass (mirror around y=0, discard y < -0.16)
     if (enableReflection) {
@@ -269,12 +282,15 @@ async function boot(): Promise<void> {
         reflectionCamera.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
       }
       const wasRiverVisible = river.visible;
+      const wasGroveVisible = grove ? grove.group.visible : false;
       river.visible = false;
+      if (grove) grove.group.visible = false; // trees out of reflection pass for now
       renderer.setRenderTarget(reflectionRT);
       renderer.clear();
       renderer.render(scene, reflectionCamera);
       renderer.setRenderTarget(null);
       river.visible = wasRiverVisible;
+      if (grove) grove.group.visible = wasGroveVisible;
       mirrorMode.value = 0;
     }
 
@@ -300,6 +316,7 @@ async function boot(): Promise<void> {
       sky.visible = false;
       river.visible = false;
       if (herons) herons.mesh.visible = false;
+      if (grove) grove.group.visible = false; // trees out of shadow pass for now
       for (let i = 2; i >= 0; i--) {
         scene.overrideMaterial = shadowMats[i] as any;
         renderer.setRenderTarget(cascades[i].target);
@@ -311,6 +328,7 @@ async function boot(): Promise<void> {
       sky.visible = true;
       river.visible = true;
       if (herons) herons.mesh.visible = true;
+      if (grove) grove.group.visible = true;
     }
 
     sky.position.copy(camera.position);
@@ -329,7 +347,7 @@ async function boot(): Promise<void> {
       fpsTimer = now;
       const p = camera.position;
       const mode = debug ? "debug fly" : flight ? FlightState[flight.mode] : "loading";
-      const flags = `scale=${renderScale} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} dragonUpd=${enableDragonUpdate?1:0}`;
+      const flags = `scale=${renderScale} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} dragonUpd=${enableDragonUpdate?1:0}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
         : `${mode} · Space takeoff/tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
@@ -351,6 +369,20 @@ async function boot(): Promise<void> {
     loadingDetail.textContent = "Building stone and gorge...";
     const stone = new Stone(land, null);
     const roadsTex = kingdom.paths.bakeTexture();
+
+    if (enableTrees) {
+      loadingDetail.textContent = "Growing grove...";
+      const leavesTex = makeLeavesTexture();
+      const mapleTex = makeTreeTexture(false);
+      const firTex = makeTreeTexture(true);
+      grove = new Grove(
+        land,
+        treeDensity,
+        (_type, origin, tint, seed) => createGroveNearMaterial(leavesTex, origin, tint, seed),
+        (origin, tint, seed) => createGroveFarMaterial(mapleTex, firTex, origin, tint, seed),
+      );
+      scene.add(grove.group);
+    }
 
     loadingDetail.textContent = "Uploading terrain geometry...";
     const posAttr = new THREE.BufferAttribute(meshData.positions, 3);
@@ -395,7 +427,7 @@ async function boot(): Promise<void> {
 
     const wyrmMat = createCrownMaterial(fieldTex, sunShadowNode);
     wyrm = new Wyrm(land, wyrmMat);
-    flight = new Flight(land, { gates: kingdom.gates, solids: kingdom.solids }, { arches: stone.arches, solids: stone.solids }, null);
+    flight = new Flight(land, { gates: kingdom.gates, solids: kingdom.solids }, { arches: stone.arches, solids: stone.solids }, grove ? { trees: grove.nearTrees } : null);
     wyrm.animate(flight.pose);
     scene.add(wyrm.mesh);
 
