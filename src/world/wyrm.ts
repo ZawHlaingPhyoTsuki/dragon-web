@@ -825,6 +825,19 @@ export class Wyrm {
     this.fitWing(1, pose.axis, close);
   }
 
+  framePoints(pose: Pose, points: V[]): void {
+    this.poseRig(pose);
+    let k = 0;
+    for (let s = -1; s <= 1; s += 2) {
+      points[k++] = this.digit(1, 0, s);
+      points[k++] = this.digit(2, 0, s);
+      points[k++] = this.digit(6, 0.5, s);
+      for (let i = 1; i <= 6; i++) points[k++] = this.digit(i, 1, s);
+    }
+    points[k++] = new V(-1.8 * pose.tailTurn, -0.2, -11.58);
+    points[k++] = new V(0, 1.41, 6.41);
+  }
+
   animate(pose: Pose): void {
     this.poseRig(pose);
     this.nv = 0;

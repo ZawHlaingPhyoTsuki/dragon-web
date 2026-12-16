@@ -10,8 +10,13 @@ import { makeSlateTexture } from "./world/slate.ts";
 import { Paths } from "./world/paths.ts";
 import { Land } from "./world/land.ts";
 import { Wyrm } from "./world/wyrm.ts";
-import { Journey } from "./flight/journey.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
+import { Journey } from "./flight/journey.ts";
+import { Flight, FlightState, emptyInput, type Input } from "./flight/flight.ts";
+
+function isDebugMode(): boolean {
+  return new URLSearchParams(window.location.search).has("debug");
+}
 
 async function boot(): Promise<void> {
   const app = document.getElementById("app");
@@ -21,14 +26,7 @@ async function boot(): Promise<void> {
   const loadingBanner = document.getElementById("loading-banner");
   const loadingDetail = document.getElementById("loading-detail");
 
-  if (
-    !app ||
-    !backendStatus ||
-    !fpsStatus ||
-    !routeStatus ||
-    !loadingBanner ||
-    !loadingDetail
-  ) {
+  if (!app || !backendStatus || !fpsStatus || !routeStatus || !loadingBanner || !loadingDetail) {
     throw new Error("Required DOM elements not found.");
   }
 
@@ -43,20 +41,15 @@ async function boot(): Promise<void> {
   }
 
   const { renderer, backend, forcedWebGL } = handle;
-  backendStatus.textContent =
-    backend === "WebGPU"
-      ? "WebGPU"
-      : forcedWebGL
-        ? "WebGL2 (forced by ?webgl)"
-        : "WebGL2 (automatic fallback)";
+  backendStatus.textContent = backend === "WebGPU" ? "WebGPU" : forcedWebGL ? "WebGL2 (forced by ?webgl)" : "WebGL2 (automatic fallback)";
 
   const scene = new THREE.Scene();
-
   const width = app.clientWidth || window.innerWidth;
   const height = app.clientHeight || window.innerHeight;
   const camera = new THREE.PerspectiveCamera(54, width / height, 0.32, 24500);
   camera.position.set(18, 206, -52);
 
+  const debug = isDebugMode();
   const fly = new FlyCamera(camera, renderer.domElement);
   fly.lookAt(0, 201, -3);
 
@@ -67,7 +60,6 @@ async function boot(): Promise<void> {
   const sun = new THREE.DirectionalLight(0xffebd1, 2.2);
   sun.position.set(301, 318, 912);
   scene.add(sun);
-
   const fill = new THREE.HemisphereLight(0x88b4d8, 0x262420, 0.75);
   scene.add(fill);
 
@@ -81,25 +73,88 @@ async function boot(): Promise<void> {
   window.addEventListener("resize", onResize);
 
   let wyrm: Wyrm | null = null;
-  let wyrmTime = 0;
+  let flight: Flight | null = null;
+  const keys = new Set<string>();
+  let mouseDown = false;
+  let lastMouseX = 0;
+  let lastMouseY = 0;
 
-  // Start rendering immediately while the worker builds terrain off-thread.
+  window.addEventListener("keydown", (e) => {
+    keys.add(e.code);
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (flight && !debug) {
+        if (flight.mode === FlightState.Perched) flight.takeOff();
+        else flight.tour(); // toggle guided/free like original
+      }
+    }
+  });
+  window.addEventListener("keyup", (e) => keys.delete(e.code));
+
+  renderer.domElement.addEventListener("pointerdown", (e) => {
+    if (debug || e.button !== 0) return;
+    mouseDown = true; lastMouseX = e.clientX; lastMouseY = e.clientY;
+    renderer.domElement.setPointerCapture(e.pointerId);
+  });
+  renderer.domElement.addEventListener("pointermove", (e) => {
+    if (!mouseDown || debug || !flight) return;
+    const dx = e.clientX - lastMouseX;
+    const dy = e.clientY - lastMouseY;
+    lastMouseX = e.clientX; lastMouseY = e.clientY;
+    flight.orbitBy(dx * 0.0035, dy * 0.0035);
+  });
+  renderer.domElement.addEventListener("pointerup", () => { mouseDown = false; });
+
+  function readInput(): Input {
+    const i = emptyInput();
+    if (keys.has("KeyA") || keys.has("ArrowLeft")) i.bank -= 1;
+    if (keys.has("KeyD") || keys.has("ArrowRight")) i.bank += 1;
+    if (keys.has("KeyW") || keys.has("ArrowUp")) i.climb += 1;
+    if (keys.has("KeyS") || keys.has("ArrowDown")) i.climb -= 1;
+    if (keys.has("ShiftLeft") || keys.has("ShiftRight")) i.drive = 1;
+    if (keys.has("ControlLeft") || keys.has("ControlRight")) i.brake = 1;
+    if (keys.has("KeyQ")) i.lookX -= 1;
+    if (keys.has("KeyE")) i.lookX += 1;
+    if (keys.has("KeyR")) i.lookY += 1;
+    if (keys.has("KeyF")) i.lookY -= 1;
+    if (keys.has("KeyX")) i.beat = 1;
+    return i;
+  }
+
   let lastTime = performance.now();
   let fpsFrames = 0;
   let fpsTimer = lastTime;
+  let wyrmTime = 0;
 
   const animate = (now: number): void => {
     const dt = Math.min((now - lastTime) * 0.001, 0.1);
     lastTime = now;
 
-    fly.update(dt);
-    sky.position.copy(camera.position);
-    if (wyrm) {
-      wyrmTime += dt;
-      const pose = Journey.at(0);
-      pose.time = wyrmTime; // animate breathing/blink/wings while staying perched
-      wyrm.animate(pose);
+    if (debug) {
+      fly.update(dt);
+      if (wyrm) {
+        wyrmTime += dt;
+        const pose = flight ? flight.pose : Journey.at(0.081);
+        if (!flight) pose.time = wyrmTime;
+        wyrm.animate(pose);
+      }
+    } else if (flight) {
+      const inp = readInput();
+      flight.step(inp, dt);
+      const c = flight.camera;
+      camera.position.set(c.p.x, c.p.y, c.p.z);
+      const look = c.p.add(c.axis.f);
+      camera.up.set(c.axis.u.x, c.axis.u.y, c.axis.u.z);
+      camera.lookAt(look.x, look.y, look.z);
+      camera.fov = c.fov;
+      camera.updateProjectionMatrix();
+      if (wyrm) wyrm.animate(flight.pose);
+    } else {
+      // before flight is ready keep debug-style view
+      fly.update(dt);
     }
+
+    sky.position.copy(camera.position);
     renderer.render(scene, camera);
 
     fpsFrames++;
@@ -109,7 +164,10 @@ async function boot(): Promise<void> {
       fpsFrames = 0;
       fpsTimer = now;
       const p = camera.position;
-      routeStatus.textContent = `WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
+      const mode = debug ? "debug fly" : flight ? FlightState[flight.mode] : "loading";
+      routeStatus.textContent = debug
+        ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`
+        : `${mode} · Space takeoff/tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
     }
 
     requestAnimationFrame(animate);
@@ -117,22 +175,17 @@ async function boot(): Promise<void> {
   requestAnimationFrame(animate);
 
   try {
-    const meshData = await loadLandInWorker((stage) => {
-      loadingDetail.textContent = stage;
-    });
-
+    const meshData = await loadLandInWorker((stage) => { loadingDetail.textContent = stage; });
     loadingDetail.textContent = "Building field/slate/path textures...";
     const fieldTex = makeGrainTexture();
     const slateTex = makeSlateTexture();
     const roadsTex = new Paths().bakeTexture();
 
     loadingDetail.textContent = "Uploading terrain geometry...";
-
     const posAttr = new THREE.BufferAttribute(meshData.positions, 3);
     const normAttr = new THREE.BufferAttribute(meshData.normals, 3);
     const colAttr = new THREE.BufferAttribute(meshData.colors, 3);
     const indexAttr = new THREE.BufferAttribute(meshData.indices, 1);
-
     const terrainMaterial = createTerrainMaterial(fieldTex, slateTex, roadsTex);
 
     const terrainGroup = new THREE.Group();
@@ -143,21 +196,16 @@ async function boot(): Promise<void> {
       geom.setAttribute("color", colAttr);
       geom.setIndex(indexAttr);
       geom.setDrawRange(tile.first, tile.count);
-      geom.boundingSphere = new THREE.Sphere(
-        new THREE.Vector3(tile.centerX, tile.centerY, tile.centerZ),
-        tile.radius,
-      );
+      geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(tile.centerX, tile.centerY, tile.centerZ), tile.radius);
       terrainGroup.add(new THREE.Mesh(geom, terrainMaterial));
     }
     scene.add(terrainGroup);
 
-    // Dragon at launch ledge (perched, animated). Phase 2 first part only.
     const land = new Land(meshData);
     const wyrmMat = createCrownMaterial(fieldTex);
     wyrm = new Wyrm(land, wyrmMat);
-    const pose0 = Journey.at(0);
-    pose0.time = 0;
-    wyrm.animate(pose0);
+    flight = new Flight(land);
+    wyrm.animate(flight.pose);
     scene.add(wyrm.mesh);
 
     loadingBanner.classList.add("hidden");
