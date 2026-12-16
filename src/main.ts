@@ -30,6 +30,9 @@ import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js
 import { GameAudio } from "./audio/audio.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
+import { Breath } from "./world/breath.ts";
+import { createFlameMaterial, createSmokeMaterial, breathCamRight, breathCamUp, breathTime } from "./render/tsl/breath.ts";
+import { fireGlowAmt, fireGlowPos } from "./render/tsl/crown.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 import { Journey } from "./flight/journey.ts";
 import { V } from "./core/geometry.ts";
@@ -200,6 +203,9 @@ async function boot(): Promise<void> {
   window.addEventListener("resize", onResize);
 
   let wyrm: Wyrm | null = null;
+  let breath: Breath | null = null;
+  let fireButton = false;
+  let spaceFire = false;
   let flight: Flight | null = null;
   let herons: Herons | null = null;
   let grove: Grove | null = null;
@@ -251,19 +257,30 @@ async function boot(): Promise<void> {
       if (next) setHelp(false);
       showCaption(next ? "Paused" : "Resumed", 1200);
     }
+    if (e.code === "KeyT" && flight && !debug && flight.mode !== FlightState.Perched) {
+      flight.tour(); // toggle guided/free like original
+      titleOverlay.classList.remove("show");
+    }
     if (e.code === "Space") {
       e.preventDefault();
       if (flight && !debug) {
+        // Space takes off from the perch; once airborne, holding it breathes fire.
         if (flight.mode === FlightState.Perched) flight.takeOff();
-        else flight.tour(); // toggle guided/free like original
+        else if (!e.repeat) spaceFire = true;
       }
       titleOverlay.classList.remove("show");
       setHelp(false);
     }
   });
-  window.addEventListener("keyup", (e) => keys.delete(e.code));
+  window.addEventListener("keyup", (e) => {
+    keys.delete(e.code);
+    if (e.code === "Space") spaceFire = false;
+  });
 
+  renderer.domElement.addEventListener("contextmenu", (e) => e.preventDefault());
+  window.addEventListener("blur", () => { keys.clear(); fireButton = false; spaceFire = false; });
   renderer.domElement.addEventListener("pointerdown", (e) => {
+    if (e.button === 2) { startAudio(); fireButton = true; return; }
     if (debug || e.button !== 0) return;
     mouseDown = true; lastMouseX = e.clientX; lastMouseY = e.clientY;
     renderer.domElement.setPointerCapture(e.pointerId);
@@ -275,7 +292,10 @@ async function boot(): Promise<void> {
     lastMouseX = e.clientX; lastMouseY = e.clientY;
     flight.orbitBy(dx * 0.0035, dy * 0.0035);
   });
-  renderer.domElement.addEventListener("pointerup", () => { mouseDown = false; });
+  renderer.domElement.addEventListener("pointerup", (e) => {
+    if (e.button === 2) fireButton = false;
+    else mouseDown = false;
+  });
   document.addEventListener("visibilitychange", () => audio.handleVisibility());
 
   function readInput(): Input {
@@ -388,7 +408,16 @@ async function boot(): Promise<void> {
       camera.updateProjectionMatrix();
       camera.projectionMatrix.elements[0] *= -1;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      const breathing = (spaceFire || keys.has("KeyB") || fireButton) && !flight.paused && !flight.help;
+      if (wyrm && breath) wyrm.roar = breath.level;
       if (wyrm && enableDragonUpdate) wyrm.animate(flight.pose);
+      if (wyrm && breath) {
+        breath.update(flight.paused ? 0 : dt, breathing, wyrm.mouth, wyrm.mouthDir);
+        const hot = wyrm.mouth.add(wyrm.mouthDir.scale(3.5));
+        fireGlowPos.value.set(hot.x, hot.y, hot.z);
+        fireGlowAmt.value = breath.blast * (0.8 + 0.2 * Math.sin(now * 0.041) * Math.sin(now * 0.017));
+        audio.setFire(flight.paused ? 0 : breath.blast);
+      }
       if (herons) herons.prepare(flight.pose);
       if (grove) grove.prepare(camera);
       if (meadow) {
@@ -526,6 +555,7 @@ async function boot(): Promise<void> {
       if (drift) drift.group.visible = false;
       if (wakes) wakes.mesh.visible = false;
       if (windBells) windBells.group.visible = false;
+      if (breath) breath.group.visible = false;
       for (let i = 1; i >= 0; i--) {
         scene.overrideMaterial = shadowMats[i] as any;
         renderer.setRenderTarget(cascades[i].target);
@@ -549,9 +579,16 @@ async function boot(): Promise<void> {
       if (drift) drift.group.visible = true;
       if (wakes) wakes.mesh.visible = true;
       if (windBells) windBells.group.visible = true;
+      if (breath) breath.group.visible = true;
     }
 
     sky.position.copy(camera.position);
+    {
+      const e = camera.matrixWorld.elements;
+      breathCamRight.value.set(e[0], e[1], e[2]);
+      breathCamUp.value.set(e[4], e[5], e[6]);
+      breathTime.value = now * 0.001;
+    }
     if (usePost) {
       renderer.setRenderTarget(sceneRT);
       renderer.render(scene, camera);
@@ -580,7 +617,7 @@ async function boot(): Promise<void> {
       const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
-        : `${mode} · Space takeoff/tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
+        : `${mode} · Space takeoff, then hold to breathe fire · T tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
     }
 
     requestAnimationFrame(animate);
@@ -697,6 +734,8 @@ async function boot(): Promise<void> {
     if (typeof prefs.ultra === "boolean") flight.ultra = prefs.ultra;
     wyrm.animate(flight.pose);
     scene.add(wyrm.mesh);
+    breath = new Breath((p) => land.floor(p), createFlameMaterial, createSmokeMaterial);
+    scene.add(breath.group);
 
     loadingBanner.classList.add("hidden");
     if (!debug) titleOverlay.classList.add("show");

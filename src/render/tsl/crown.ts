@@ -10,6 +10,10 @@ import { SUN_DIR } from "./common.ts";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any;
 
+/** Fire-breath light: world position of the flame's hot spot and its strength (0..1). */
+export const fireGlowPos = uniform(vec3(0, -9999, 0));
+export const fireGlowAmt = uniform(0);
+
 function sqr3(v: N) { return v.mul(v); }
 function sat(x: N) { return clamp(x, 0.0, 1.0); }
 
@@ -174,6 +178,13 @@ export function createCrownMaterial(fieldTex: DataTexture, sunShadowNode?: any):
     color.addAssign(mix(vec3(0.854, 0.905, 1.0), base, metal).mul(fres.mul(hard).mul(vec3(0.28, 0.44, 0.55))));
     color.addAssign(vec3(0.957, 0.571, 0.163).mul(edge).mul(0.22));
     color.addAssign(subsurface.mul(0.6));
+    // Flicker-lit by its own fire breath.
+    {
+      const toFire = fireGlowPos.sub(positionWorld);
+      const d2 = dot(toFire, toFire);
+      const facingFire = sat(dot(n, normalize(toFire)).mul(0.7).add(0.3));
+      color.addAssign(base.mul(vec3(2.6, 1.05, 0.28)).mul(fireGlowAmt.mul(facingFire).div(d2.mul(0.09).add(1.0))).mul(4.0));
+    }
     return color;
   })();
 

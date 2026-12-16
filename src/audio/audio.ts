@@ -66,6 +66,43 @@ export class GameAudio {
 
   update(flight: Flight): void { this.syncState(flight); }
 
+  private fireGain: GainNode | null = null;
+  private fireTone: BiquadFilterNode | null = null;
+
+  /** Roaring flame noise for the dragon's breath; level is 0..1. */
+  setFire(level: number): void {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (!this.fireGain) {
+      if (level <= 0) return;
+      // Brown-ish noise loop: a deep rumble with a hissing top.
+      const len = ctx.sampleRate * 2;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        last = (last + 0.06 * w) / 1.06;
+        data[i] = last * 3.2 + w * 0.18;
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+      this.fireTone = ctx.createBiquadFilter();
+      this.fireTone.type = "lowpass";
+      this.fireTone.Q.value = 0.8;
+      this.fireGain = ctx.createGain();
+      this.fireGain.gain.value = 0;
+      src.connect(this.fireTone).connect(this.fireGain).connect(ctx.destination);
+      src.start();
+    }
+    const silent = this.muted || this.hidden;
+    const now = ctx.currentTime;
+    const flicker = 0.85 + 0.15 * Math.random();
+    this.fireGain.gain.setTargetAtTime(silent ? 0 : 0.55 * level * flicker, now, 0.05);
+    this.fireTone!.frequency.setTargetAtTime(300 + 2600 * level * flicker, now, 0.05);
+  }
+
   private syncState(flight: Flight | null): void {
     if (!this.node || !this.ready) return;
     if (!flight) {
