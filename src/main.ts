@@ -49,7 +49,7 @@ function paramOn(name: string): boolean {
 
 async function boot(): Promise<void> {
   const params = new URLSearchParams(window.location.search);
-  const enableShadows = paramOn("shadows") && !params.has("noshadow");
+  const enableShadows = params.has("shadows") && params.get("shadows") !== "0"; // off by default (square cascade artifact/perf)
   const enableReflection = paramOn("reflection") && !params.has("noreflect");
   const enableStones = paramOn("stones") && !params.has("nostones");
   const enableStructures = paramOn("structures") && !params.has("nostructures");
@@ -470,7 +470,8 @@ async function boot(): Promise<void> {
       const nowSec = now * 0.001;
       const outerMoved = shadowState.outerCenter.distanceTo(new THREE.Vector3(focus2.x, focus2.y, focus2.z)) > 184;
       const outerOld = nowSec - shadowState.lastOuter > 3.1;
-      if (outerMoved || outerOld || shadowState.lastOuter < 0) {
+      const updateOuter = outerMoved || outerOld || shadowState.lastOuter < 0;
+      if (updateOuter) {
         updateCascade(cascades[2], new THREE.Vector3(focus2.x, focus2.y, focus2.z), widthsArr[2]);
         shadowState.outerCenter.set(focus2.x, focus2.y, focus2.z);
         shadowState.lastOuter = nowSec;
@@ -485,9 +486,15 @@ async function boot(): Promise<void> {
       if (drift) drift.group.visible = false;
       if (wakes) wakes.mesh.visible = false;
       if (windBells) windBells.group.visible = false;
-      for (let i = 1; i >= 0; i--) { // perf: skip outer cascade
+      for (let i = 1; i >= 0; i--) {
         scene.overrideMaterial = shadowMats[i] as any;
         renderer.setRenderTarget(cascades[i].target);
+        renderer.clear();
+        renderer.render(scene, shadowCam);
+      }
+      if (updateOuter) {
+        scene.overrideMaterial = shadowMats[2] as any;
+        renderer.setRenderTarget(cascades[2].target);
         renderer.clear();
         renderer.render(scene, shadowCam);
       }
