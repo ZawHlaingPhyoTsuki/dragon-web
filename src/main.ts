@@ -77,8 +77,13 @@ async function boot(): Promise<void> {
   const routeStatus = document.getElementById("route-status");
   const loadingBanner = document.getElementById("loading-banner");
   const loadingDetail = document.getElementById("loading-detail");
+  const hudEl = document.getElementById("hud");
+  const titleOverlay = document.getElementById("title-overlay");
+  const helpOverlay = document.getElementById("help-overlay");
+  const pauseOverlay = document.getElementById("pause-overlay");
+  const captionEl = document.getElementById("caption");
 
-  if (!app || !backendStatus || !fpsStatus || !msStatus || !drawsStatus || !trisStatus || !gpuStatus || !routeStatus || !loadingBanner || !loadingDetail) {
+  if (!app || !backendStatus || !fpsStatus || !msStatus || !drawsStatus || !trisStatus || !gpuStatus || !routeStatus || !loadingBanner || !loadingDetail || !hudEl || !titleOverlay || !helpOverlay || !pauseOverlay || !captionEl) {
     throw new Error("Required DOM elements not found.");
   }
 
@@ -126,6 +131,12 @@ async function boot(): Promise<void> {
   camera.position.set(18, 206, -52);
 
   const debug = isDebugMode();
+  const showHud = params.get("debug") === "hud";
+  hudEl.classList.toggle("show", showHud);
+
+  const prefsKey = "dragon-web-prefs";
+  const prefs = (() => { try { return JSON.parse(localStorage.getItem(prefsKey) || "{}"); } catch { return {}; } })();
+  const savePrefs = () => { try { localStorage.setItem(prefsKey, JSON.stringify(prefs)); } catch {} };
   const fly = new FlyCamera(camera, renderer.domElement);
   fly.lookAt(0, 201, -3);
 
@@ -179,18 +190,52 @@ async function boot(): Promise<void> {
   let lastMouseX = 0;
   let lastMouseY = 0;
   const audio = new GameAudio();
+  if (prefs.muted) audio.setMuted(true);
   const startAudio = () => { void audio.start(); };
+  let lastBell = -1;
+  let lastMode = -1;
+
+  let captionTimer = 0;
+  const showCaption = (text: string, ms = 2200) => {
+    captionEl.textContent = text;
+    captionEl.classList.add("show");
+    window.clearTimeout(captionTimer);
+    captionTimer = window.setTimeout(() => captionEl.classList.remove("show"), ms);
+  };
+  const setHelp = (v: boolean) => { if (flight) flight.help = v; helpOverlay.classList.toggle("show", v); };
+  const setPaused = (v: boolean) => {
+    if (flight) flight.paused = v;
+    pauseOverlay.classList.toggle("show", v && !!flight);
+  };
 
   window.addEventListener("keydown", (e) => {
     startAudio();
     keys.add(e.code);
-    if (e.code === "KeyM") { audio.toggleMute(); }
+    if (e.code === "KeyM") {
+      audio.toggleMute();
+      prefs.muted = audio.isMuted;
+      savePrefs();
+      showCaption(audio.isMuted ? "Muted" : "Sound on");
+    }
+    if (e.code === "KeyH") {
+      const next = !(flight?.help);
+      setHelp(next);
+      if (next) setPaused(false);
+    }
+    if (e.code === "KeyP") {
+      const next = !(flight?.paused);
+      setPaused(next);
+      if (next) setHelp(false);
+      showCaption(next ? "Paused" : "Resumed", 1200);
+    }
     if (e.code === "Space") {
       e.preventDefault();
       if (flight && !debug) {
         if (flight.mode === FlightState.Perched) flight.takeOff();
         else flight.tour(); // toggle guided/free like original
       }
+      titleOverlay.classList.remove("show");
+      setHelp(false);
     }
   });
   window.addEventListener("keyup", (e) => keys.delete(e.code));
@@ -273,6 +318,17 @@ async function boot(): Promise<void> {
       const inp = readInput();
       flight.step(inp, dt);
       audio.update(flight);
+      if (flight.bell !== lastBell && flight.bell >= 0) {
+        lastBell = flight.bell;
+        showCaption(flight.notice || "Bell discovered", 2600);
+      }
+      if (flight.mode !== lastMode) {
+        lastMode = flight.mode;
+        if (flight.mode !== FlightState.Perched) titleOverlay.classList.remove("show");
+        if (flight.mode === FlightState.Perched) titleOverlay.classList.toggle("show", !debug && !flight.help && !flight.paused);
+      }
+      pauseOverlay.classList.toggle("show", flight.paused);
+      helpOverlay.classList.toggle("show", flight.help && !flight.paused);
       const c = flight.camera;
       // Ported camera is D3D left-handed (r,u,f). Map to Three.js view by using
       // (r,u,-f) as the camera world basis (camera looks along -localZ), then
@@ -588,10 +644,16 @@ async function boot(): Promise<void> {
     const wyrmMat = createCrownMaterial(fieldTex, sunShadowNode);
     wyrm = new Wyrm(land, wyrmMat);
     flight = new Flight(land, { gates: kingdom.gates, solids: kingdom.solids }, { arches: stone.arches, solids: stone.solids }, grove ? { trees: grove.nearTrees } : null);
+    if (typeof prefs.assist === "boolean") flight.assist = prefs.assist;
+    if (typeof prefs.comfort === "boolean") flight.comfort = prefs.comfort;
+    if (typeof prefs.invert === "boolean") flight.invert = prefs.invert;
+    if (typeof prefs.ultra === "boolean") flight.ultra = prefs.ultra;
     wyrm.animate(flight.pose);
     scene.add(wyrm.mesh);
 
     loadingBanner.classList.add("hidden");
+    if (!debug) titleOverlay.classList.add("show");
+    showCaption("Press Space to take flight", 2600);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     loadingDetail.textContent = `Failed to load terrain: ${message}`;

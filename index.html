@@ -3,110 +3,121 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Above the Forgotten Kingdom — Terrain (Phase 1)</title>
+    <title>Above the Forgotten Kingdom</title>
     <style>
-      html,
-      body {
-        margin: 0;
-        padding: 0;
-        width: 100%;
-        height: 100%;
-        overflow: hidden;
-        background: #111a21;
-        color: #fcf3d7;
-        font-family: system-ui, -apple-system, sans-serif;
-      }
-      #app {
-        position: relative;
-        width: 100%;
-        height: 100%;
-      }
-      canvas {
-        display: block;
-        width: 100%;
-        height: 100%;
-        cursor: grab;
-      }
-      canvas:active {
-        cursor: grabbing;
-      }
+      html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #111a21; color: #fcf3d7; }
+      #app { position: relative; width: 100%; height: 100%; }
+      canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+      canvas:active { cursor: grabbing; }
+
       #hud {
-        position: fixed;
-        top: 14px;
-        left: 14px;
-        padding: 10px 14px;
-        background: rgba(8, 17, 22, 0.78);
-        border: 1px solid rgba(246, 202, 130, 0.45);
-        border-radius: 6px;
-        font-size: 13px;
-        line-height: 1.5;
-        pointer-events: none;
-        backdrop-filter: blur(6px);
+        position: fixed; top: 14px; left: 14px; padding: 10px 14px;
+        background: rgba(8, 17, 22, 0.78); border: 1px solid rgba(246, 202, 130, 0.45);
+        border-radius: 6px; font: 13px/1.5 "Trebuchet MS", Verdana, sans-serif;
+        pointer-events: none; backdrop-filter: blur(6px); display: none;
       }
-      #hud .label {
-        color: #f6ca82;
-        font-weight: 600;
-        letter-spacing: 0.04em;
-      }
-      #hud .muted {
-        color: #b7c8cf;
-        font-size: 12px;
-      }
+      #hud.show { display: block; }
+      #hud .label { color: #f6ca82; font-weight: 600; letter-spacing: 0.04em; }
+      #hud .muted { color: #b7c8cf; font-size: 12px; }
+
       #loading-banner {
-        position: fixed;
-        inset: 0;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 10px;
-        background: rgba(17, 26, 33, 0.88);
-        pointer-events: none;
-        transition: opacity 0.25s ease;
+        position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        gap: 10px; background: rgba(17, 26, 33, 0.88); pointer-events: none; transition: opacity 0.35s ease; z-index: 20;
       }
-      #loading-banner.hidden {
-        opacity: 0;
+      #loading-banner.hidden { opacity: 0; }
+      #loading-title { font: 600 28px/1.2 "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif; color: #f6ca82; letter-spacing: 0.06em; }
+      #loading-detail { font: 14px/1.4 "Trebuchet MS", Verdana, sans-serif; color: #d6e2e8; }
+
+      .overlay {
+        position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+        pointer-events: none; z-index: 10;
       }
-      #loading-title {
-        font-size: 20px;
-        font-weight: 600;
-        color: #f6ca82;
-        letter-spacing: 0.05em;
+      .overlay.show { display: flex; }
+      .panel {
+        pointer-events: auto; background: rgba(10, 18, 22, 0.72); border: 1px solid rgba(246, 202, 130, 0.35);
+        border-radius: 8px; padding: 22px 28px; backdrop-filter: blur(6px); max-width: min(560px, calc(100vw - 40px));
+        font-family: "Trebuchet MS", Verdana, sans-serif;
       }
-      #loading-detail {
-        font-size: 14px;
-        color: #d6e2e8;
+      .title-main {
+        font: 600 42px/1.15 "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+        color: #f6ca82; letter-spacing: 0.05em; text-align: center; text-shadow: 0 2px 18px rgba(0,0,0,0.45);
       }
+      .title-sub { margin-top: 10px; font: 15px/1.5 "Trebuchet MS", Verdana, sans-serif; color: #e7efe8; text-align: center; }
+      .title-hint { margin-top: 14px; font: 13px/1.6 "Trebuchet MS", Verdana, sans-serif; color: #c7d6d8; text-align: center; }
+      #title-overlay { align-items: flex-end; padding-bottom: 10vh; }
+      #title-overlay .panel { background: rgba(10,18,22,0.28); border-color: rgba(246,202,130,0.18); }
+
+      #help-overlay .panel h2, #pause-overlay .panel h2 {
+        margin: 0 0 10px 0; font: 600 28px/1.2 "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif; color: #f6ca82;
+      }
+      .help-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; font-size: 14px; color: #e7efe8; }
+      .key { color: #f6ca82; font-weight: 600; white-space: nowrap; }
+      .small { margin-top: 12px; font-size: 12px; color: #b9c9cb; }
+
+      #caption {
+        position: fixed; left: 50%; bottom: 8vh; transform: translateX(-50%);
+        padding: 8px 16px; border-radius: 999px; background: rgba(10, 18, 22, 0.62);
+        border: 1px solid rgba(246, 202, 130, 0.28); color: #f7ecd0;
+        font: 14px/1.4 "Trebuchet MS", Verdana, sans-serif; letter-spacing: 0.02em;
+        opacity: 0; transition: opacity 0.35s ease; pointer-events: none; z-index: 12; white-space: nowrap;
+      }
+      #caption.show { opacity: 1; }
     </style>
   </head>
   <body>
     <div id="app">
       <div id="hud">
         <div>
-          <span class="label">Renderer:</span>
-          <span id="backend-status">Initializing...</span>
-          &nbsp;·&nbsp;
-          <span class="label">FPS:</span>
-          <span id="fps-status">--</span>
-          &nbsp;·&nbsp;
-          <span class="label">ms:</span>
-          <span id="ms-status">--</span>
+          <span class="label">Renderer:</span> <span id="backend-status">Initializing...</span>
+          &nbsp;·&nbsp; <span class="label">FPS:</span> <span id="fps-status">--</span>
+          &nbsp;·&nbsp; <span class="label">ms:</span> <span id="ms-status">--</span>
         </div>
         <div class="muted">
           <span class="label">Draws:</span> <span id="draws-status">--</span>
-          &nbsp;·&nbsp;
-          <span class="label">Tris:</span> <span id="tris-status">--</span>
-          &nbsp;·&nbsp;
-          <span class="label">GPU:</span> <span id="gpu-status">--</span>
+          &nbsp;·&nbsp; <span class="label">Tris:</span> <span id="tris-status">--</span>
+          &nbsp;·&nbsp; <span class="label">GPU:</span> <span id="gpu-status">--</span>
         </div>
-        <div class="muted" id="route-status">
-          WASD move · Mouse drag look · Shift fast · Scroll speed
-        </div>
+        <div class="muted" id="route-status">Loading...</div>
       </div>
+
       <div id="loading-banner">
-        <div id="loading-title">Loading Terrain</div>
+        <div id="loading-title">Above the Forgotten Kingdom</div>
         <div id="loading-detail">Starting terrain worker...</div>
       </div>
+
+      <div id="title-overlay" class="overlay">
+        <div class="panel">
+          <div class="title-main">Above the Forgotten Kingdom</div>
+          <div class="title-sub">Press Space to take flight</div>
+          <div class="title-hint">Mouse steer · WASD / Arrows bank &amp; climb · H help · M mute · P pause</div>
+        </div>
+      </div>
+
+      <div id="help-overlay" class="overlay">
+        <div class="panel">
+          <h2>Controls</h2>
+          <div class="help-grid">
+            <div class="key">Space</div><div>Take off / toggle guided tour</div>
+            <div class="key">Mouse</div><div>Steer (look)</div>
+            <div class="key">A / D / ← / →</div><div>Bank left / right</div>
+            <div class="key">W / S / ↑ / ↓</div><div>Climb / descend</div>
+            <div class="key">Shift / Ctrl</div><div>Flap harder / ease</div>
+            <div class="key">H</div><div>Show / hide help</div>
+            <div class="key">P</div><div>Pause</div>
+            <div class="key">M</div><div>Mute / unmute</div>
+          </div>
+          <div class="small">Preferences (mute) are saved locally.</div>
+        </div>
+      </div>
+
+      <div id="pause-overlay" class="overlay">
+        <div class="panel">
+          <h2>Paused</h2>
+          <div class="title-sub">Press P to resume</div>
+        </div>
+      </div>
+
+      <div id="caption"></div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

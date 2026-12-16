@@ -11,6 +11,11 @@ export class GameAudio {
 
   get isMuted(): boolean { return this.muted; }
 
+  setMuted(v: boolean): void {
+    this.muted = v;
+    this.syncState(null);
+  }
+
   toggleMute(): void {
     this.muted = !this.muted;
     this.syncState(null);
