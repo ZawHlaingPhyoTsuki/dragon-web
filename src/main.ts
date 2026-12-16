@@ -21,6 +21,10 @@ import { Cataracts } from "./world/cataracts.ts";
 import { createFallsMaterial, createSprayMaterial } from "./render/tsl/falls.ts";
 import { Drift } from "./world/drift.ts";
 import { createDriftMaterial } from "./render/tsl/drift.ts";
+import { Wakes } from "./world/wakes.ts";
+import { createWakeMaterial } from "./render/tsl/wake.ts";
+import { WindBells } from "./world/windbells.ts";
+import { createWindBellsMaterial } from "./render/tsl/windbells.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
@@ -54,6 +58,8 @@ async function boot(): Promise<void> {
   const enableGrass = paramOn("grass") && !params.has("nograss");
   const enableFalls = paramOn("falls") && !params.has("nofalls");
   const enableDrift = paramOn("drift") && !params.has("nodrift");
+  const enableWakes = paramOn("wakes") && !params.has("nowakes");
+  const enableBells = paramOn("bells") && !params.has("nobells");
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || "0.5") || 0.5));
   const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
 
@@ -141,6 +147,8 @@ async function boot(): Promise<void> {
   let meadow: Meadow | null = null;
   let cataracts: Cataracts | null = null;
   let drift: Drift | null = null;
+  let wakes: Wakes | null = null;
+  let windBells: WindBells | null = null;
   const keys = new Set<string>();
   let mouseDown = false;
   let lastMouseX = 0;
@@ -230,6 +238,7 @@ async function boot(): Promise<void> {
       }
       if (cataracts) cataracts.update(now * 0.001);
       if (drift) { const m:any = drift.mat; if (m?.timeUniform) m.timeUniform.value = now * 0.001; }
+      if (windBells) { const m:any = windBells.mat; if (m?.timeUniform) m.timeUniform.value = now * 0.001; }
     } else if (flight) {
       const inp = readInput();
       flight.step(inp, dt);
@@ -271,6 +280,14 @@ async function boot(): Promise<void> {
         if (m?.beastUniform) { m.beastUniform.value.set(flight.pose.p.x, flight.pose.p.y, flight.pose.p.z); }
         if (m?.aheadUniform) { m.aheadUniform.value.set(flight.pose.axis.f.x, flight.pose.axis.f.y, flight.pose.axis.f.z); }
         if (m?.windUniform) { m.windUniform.value = flight.Skimming > 0.01 ? 1 : 0; }
+      }
+      if (wakes && wyrm) wakes.update(flight.pose, flight.camera, wyrm, flight.mode === FlightState.Free);
+      if (windBells) {
+        const m: any = windBells.mat;
+        if (m?.timeUniform) m.timeUniform.value = now * 0.001;
+        if (m?.beastUniform) m.beastUniform.value.set(flight.pose.p.x, flight.pose.p.y, flight.pose.p.z);
+        if (m?.aheadUniform) m.aheadUniform.value.set(flight.pose.axis.f.x, flight.pose.axis.f.y, flight.pose.axis.f.z);
+        if (m?.windUniform) m.windUniform.value = flight.Skimming > 0.01 ? 1 : 0;
       }
     } else {
       // before flight is ready keep debug-style view
@@ -329,11 +346,15 @@ async function boot(): Promise<void> {
       const wasMeadowVisible = meadow ? meadow.group.visible : false;
       const wasFallsVisible = cataracts ? cataracts.group.visible : false;
       const wasDriftVisible = drift ? drift.group.visible : false;
+      const wasWakesVisible = wakes ? wakes.mesh.visible : false;
+      const wasBellsVisible = windBells ? windBells.group.visible : false;
       river.visible = false;
       if (grove) grove.group.visible = false; // trees out of reflection pass for now
       if (meadow) meadow.group.visible = false;
       if (cataracts) cataracts.group.visible = false;
       if (drift) drift.group.visible = false;
+      if (wakes) wakes.mesh.visible = false;
+      if (windBells) windBells.group.visible = false;
       renderer.setRenderTarget(reflectionRT);
       renderer.clear();
       renderer.render(scene, reflectionCamera);
@@ -343,6 +364,8 @@ async function boot(): Promise<void> {
       if (meadow) meadow.group.visible = wasMeadowVisible;
       if (cataracts) cataracts.group.visible = wasFallsVisible;
       if (drift) drift.group.visible = wasDriftVisible;
+      if (wakes) wakes.mesh.visible = wasWakesVisible;
+      if (windBells) windBells.group.visible = wasBellsVisible;
       mirrorMode.value = 0;
     }
 
@@ -372,6 +395,8 @@ async function boot(): Promise<void> {
       if (meadow) meadow.group.visible = false;
       if (cataracts) cataracts.group.visible = false;
       if (drift) drift.group.visible = false;
+      if (wakes) wakes.mesh.visible = false;
+      if (windBells) windBells.group.visible = false;
       for (let i = 2; i >= 0; i--) {
         scene.overrideMaterial = shadowMats[i] as any;
         renderer.setRenderTarget(cascades[i].target);
@@ -387,6 +412,8 @@ async function boot(): Promise<void> {
       if (meadow) meadow.group.visible = true;
       if (cataracts) cataracts.group.visible = true;
       if (drift) drift.group.visible = true;
+      if (wakes) wakes.mesh.visible = true;
+      if (windBells) windBells.group.visible = true;
     }
 
     sky.position.copy(camera.position);
@@ -466,6 +493,17 @@ async function boot(): Promise<void> {
       const leafTex = makeFallingTexture();
       drift = new Drift(land, grove ? grove.nearTrees : [], (p,c,v) => createDriftMaterial(leafTex,p,c,v));
       scene.add(drift.group);
+    }
+
+    if (enableWakes) {
+      const wakeMat = createWakeMaterial();
+      wakes = new Wakes(wakeMat);
+      scene.add(wakes.mesh);
+    }
+
+    if (enableBells) {
+      windBells = new WindBells((src,col,rnd) => createWindBellsMaterial(src,col,rnd));
+      scene.add(windBells.group);
     }
 
     loadingDetail.textContent = "Uploading terrain geometry...";

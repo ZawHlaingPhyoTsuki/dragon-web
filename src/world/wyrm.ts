@@ -814,6 +814,8 @@ export class Wyrm {
     this.cloak(collar.sub(V.Z.scale(0.183)));
   }
 
+  tip(side: number): V { return this.digit(6, 1, side); }
+
   poseRig(pose: Pose): void {
     this.a = pose;
     this.t = pose.time;
