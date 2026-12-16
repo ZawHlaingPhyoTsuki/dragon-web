@@ -26,6 +26,7 @@ import { createWakeMaterial } from "./render/tsl/wake.ts";
 import { WindBells } from "./world/windbells.ts";
 import { createWindBellsMaterial } from "./render/tsl/windbells.ts";
 import { createPostMaterial } from "./render/tsl/post.ts";
+import { GameAudio } from "./audio/audio.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
@@ -177,9 +178,13 @@ async function boot(): Promise<void> {
   let mouseDown = false;
   let lastMouseX = 0;
   let lastMouseY = 0;
+  const audio = new GameAudio();
+  const startAudio = () => { void audio.start(); };
 
   window.addEventListener("keydown", (e) => {
+    startAudio();
     keys.add(e.code);
+    if (e.code === "KeyM") { audio.toggleMute(); }
     if (e.code === "Space") {
       e.preventDefault();
       if (flight && !debug) {
@@ -203,6 +208,7 @@ async function boot(): Promise<void> {
     flight.orbitBy(dx * 0.0035, dy * 0.0035);
   });
   renderer.domElement.addEventListener("pointerup", () => { mouseDown = false; });
+  document.addEventListener("visibilitychange", () => audio.handleVisibility());
 
   function readInput(): Input {
     const i = emptyInput();
@@ -266,6 +272,7 @@ async function boot(): Promise<void> {
     } else if (flight) {
       const inp = readInput();
       flight.step(inp, dt);
+      audio.update(flight);
       const c = flight.camera;
       // Ported camera is D3D left-handed (r,u,f). Map to Three.js view by using
       // (r,u,-f) as the camera world basis (camera looks along -localZ), then

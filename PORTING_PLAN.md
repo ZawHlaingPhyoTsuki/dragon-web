@@ -250,6 +250,8 @@
 
 **Phase 5 part 1 status (partial / off by default):** compact Atmosphere haze/fog + Grade tone curve/color grading ported to `src/render/tsl/post.ts` (manual RT + fullscreen quad). **Off by default** (`?post=1` / `?fog=1` to enable) because color grading is unfinished and currently looks washed out / low-contrast vs original; needs tuning against `Air.hlsl`. Volumetric god-rays and DOF skipped.
 
+**Deferred (for now):** rest of Phase 5 (volumetric clouds, full Atmosphere god-rays/contact shadows, Bloom, full Grade/DOF parity, TAA/Resolve/Display, landmark frame audit) deferred until after Phase 6/audio per current priority.
+
 1. Port `tsl/air.ts`:
    - `Clouds` volumetric raymarcher (`960×540` live, `Vapor` 3D sampling, dragon cloud-clearing wake).
    - `Atmosphere` screen-space contact shadows, aerial fog/mist, 10–14 step volumetric shadow-map god-rays, cloud compositing.
@@ -261,6 +263,8 @@
 3. **Verification Gate:** Side-by-side visual audit against the 16 landmark frames described in `README.md` (`Stills` list in `Capture.cs`) on both WebGPU and WebGL2.
 
 ### Phase 6 — Procedural Audio (`Score` & `AudioWorklet`) and UI (`Lettering`)
+
+**Phase 6 part 1 status (audio, partial):** `Music.wav`/`Journey.wav` copied to `public/data/` and decoded in browser. Real-time mixer in `public/audio-worklet.js` (AudioWorklet) ports core `Audio.cs` mix: wind, wing-flap flutter, waterfall/forest noise, perch ambience, guided/film playback, bell chimes (`Score.Bell`), skim/turn rush. Starts on first key/click; `M` toggles mute; paused/suspended on hidden tab. Remaining: full `Score.cs` music synthesis parity, positioned 3D/spatial bells+waterfalls, landing/takeoff cue polish, `Lettering`/UI (Phase 6 rest).
 1. Port `Score.Bell` + `Audio.cs` real-time 48 kHz mixer into an `AudioWorkletProcessor` (`audio-worklet.ts`) driven by per-frame `Sound` state snapshots from `Flight`.
 2. Port `Score.cs` into a Web Worker (`score-worker.ts`) to synthesize `Music` and `Journey` 48 kHz stereo PCM at startup (or load compressed `Music`/`Journey` audio files if faster startup is preferred, keeping `Score.ts` optional).
 3. Port `Lettering.cs` + `tsl/type.ts` (`Cliff.png` loading bar, perched title/clickable prompts, `H` controls & `P` pause overlays, bell discovery & preference `Caption` pills, `Mist` landing curtain) using SIL OFL replacement fonts.
