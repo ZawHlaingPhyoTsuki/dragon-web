@@ -49,8 +49,14 @@ function paramOn(name: string): boolean {
 
 async function boot(): Promise<void> {
   const params = new URLSearchParams(window.location.search);
+  const quality = params.get("quality") === "high" ? "high" : "low";
+  const preset = quality === "high"
+    ? { density: 0.75, reflection: true, scaleMin: 0.85, scaleMax: 1.0, scaleStart: 1.0, targetMs: 1000 / 60 }
+    : { density: 0.35, reflection: true, scaleMin: 0.5, scaleMax: 0.85, scaleStart: 0.67, targetMs: 1000 / 30 };
+
+  const has = (name: string) => params.has(name) || params.has("no" + name);
   const enableShadows = params.has("shadows") && params.get("shadows") !== "0"; // off by default (square cascade artifact/perf)
-  const enableReflection = paramOn("reflection") && !params.has("noreflect");
+  const enableReflection = has("reflection") || has("reflect") ? (paramOn("reflection") && !params.has("noreflect")) : preset.reflection;
   const enableStones = paramOn("stones") && !params.has("nostones");
   const enableStructures = paramOn("structures") && !params.has("nostructures");
   const enableDragonUpdate = paramOn("dragon") && !params.has("nodragon");
@@ -65,8 +71,9 @@ async function boot(): Promise<void> {
   const enableBells = paramOn("bells") && !params.has("nobells");
   const enablePost = params.has("post") && params.get("post") !== "0";
   const enableFog = params.has("fog") && params.get("fog") !== "0";
-  const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || "0.5") || 0.5));
-  const renderScale = Math.max(0.25, Math.min(2, Number(params.get("scale") || "1") || 1));
+  const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || String(preset.density)) || preset.density));
+  const fixedScale = params.has("scale") ? Math.max(0.25, Math.min(2, Number(params.get("scale")) || 1)) : null;
+  let renderScale = fixedScale ?? preset.scaleStart;
 
   const app = document.getElementById("app");
   const backendStatus = document.getElementById("backend-status");
@@ -124,6 +131,20 @@ async function boot(): Promise<void> {
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
   const usePost = enablePost || enableFog;
+  const autoScale = fixedScale === null;
+  let scaleCooldown = 0;
+  let scaleAccum = 0;
+  let scaleFrames = 0;
+  const applyRenderScale = (next: number) => {
+    const clamped = Math.max(preset.scaleMin, Math.min(preset.scaleMax, next));
+    if (Math.abs(clamped - renderScale) < 0.01) return;
+    renderScale = clamped;
+    setRenderSize();
+    sceneRT.setSize(renderW, renderH);
+    sceneDepth.image.width = renderW;
+    sceneDepth.image.height = renderH;
+    sceneDepth.needsUpdate = true;
+  };
 
   const scene = new THREE.Scene();
   const width = app.clientWidth || window.innerWidth;
@@ -295,6 +316,24 @@ async function boot(): Promise<void> {
     const frameMs = now - lastTime;
     lastTime = now;
     msAccum += frameMs;
+
+    if (autoScale) {
+      scaleAccum += frameMs;
+      scaleFrames++;
+      scaleCooldown = Math.max(0, scaleCooldown - dt);
+      if (scaleFrames >= 20 && scaleCooldown <= 0) {
+        const avg = scaleAccum / scaleFrames;
+        if (avg > preset.targetMs * 1.1 && renderScale > preset.scaleMin + 0.01) {
+          applyRenderScale(renderScale - 0.05);
+          scaleCooldown = 0.75;
+        } else if (avg < preset.targetMs * 0.82 && renderScale < preset.scaleMax - 0.01) {
+          applyRenderScale(renderScale + 0.05);
+          scaleCooldown = 1.5;
+        }
+        scaleAccum = 0;
+        scaleFrames = 0;
+      }
+    }
 
     if (debug) {
       fly.update(dt);
@@ -537,7 +576,7 @@ async function boot(): Promise<void> {
       const g = grove?.visible;
       const treeInfo = g ? ` treesN=${g.near}/${grove!.nearTrees.length} treesF=${g.far}/${grove!.distant.length} tcull=${g.culled?1:0}` : '';
       const grassInfo = meadow ? ` grass=${meadow.visible.count}/${meadow.instances.length}` : '';
-      const flags = `scale=${renderScale} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
+      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
         : `${mode} · Space takeoff/tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
