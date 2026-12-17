@@ -49,7 +49,8 @@ function paramOn(name: string): boolean {
 
 async function boot(): Promise<void> {
   const params = new URLSearchParams(window.location.search);
-  const quality = params.get("quality") === "high" ? "high" : "low";
+  const q = params.get("quality") ?? params.get("q");
+  const quality = q === "low" ? "low" : "high";
   const preset = quality === "high"
     ? { density: 0.75, reflection: true, scaleMin: 0.85, scaleMax: 1.0, scaleStart: 1.0, targetMs: 1000 / 60 }
     : { density: 0.35, reflection: true, scaleMin: 0.5, scaleMax: 0.85, scaleStart: 0.67, targetMs: 1000 / 30 };
@@ -64,13 +65,13 @@ async function boot(): Promise<void> {
   const enableTreesNear = paramOn("treesnear") && !params.has("notreesnear");
   const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
   const enableTreeCull = paramOn("treecull") && !params.has("notreecull");
-  const enableGrass = params.has("grass") && params.get("grass") !== "0";
+  const enableGrass = paramOn("grass");
   const enableFalls = paramOn("falls") && !params.has("nofalls");
   const enableDrift = paramOn("drift") && !params.has("nodrift");
   const enableWakes = paramOn("wakes") && !params.has("nowakes");
   const enableBells = paramOn("bells") && !params.has("nobells");
-  const enablePost = params.has("post") && params.get("post") !== "0";
-  const enableFog = params.has("fog") && params.get("fog") !== "0";
+  const enablePost = paramOn("post");
+  const enableFog = paramOn("fog");
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || String(preset.density)) || preset.density));
   const fixedScale = params.has("scale") ? Math.max(0.25, Math.min(2, Number(params.get("scale")) || 1)) : null;
   let renderScale = fixedScale ?? preset.scaleStart;
