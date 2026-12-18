@@ -68,13 +68,13 @@ async function boot(): Promise<void> {
   const enableTreesNear = paramOn("treesnear") && !params.has("notreesnear");
   const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
   const enableTreeCull = paramOn("treecull") && !params.has("notreecull");
-  const enableGrass = paramOn("grass");
+  const enableGrass = params.has("grass") && params.get("grass") !== "0";
   const enableFalls = paramOn("falls") && !params.has("nofalls");
   const enableDrift = paramOn("drift") && !params.has("nodrift");
   const enableWakes = paramOn("wakes") && !params.has("nowakes");
   const enableBells = paramOn("bells") && !params.has("nobells");
-  const enablePost = paramOn("post");
-  const enableFog = paramOn("fog");
+  const enablePost = params.has("post") && params.get("post") !== "0";
+  const enableFog = params.has("fog") && params.get("fog") !== "0";
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || String(preset.density)) || preset.density));
   const fixedScale = params.has("scale") ? Math.max(0.25, Math.min(2, Number(params.get("scale")) || 1)) : null;
   let renderScale = fixedScale ?? preset.scaleStart;
