@@ -91,6 +91,11 @@ export class Wyrm {
 
   readonly geometry = new BufferGeometry();
   readonly mesh: Mesh;
+  /** 0..1 fire-breath intensity: opens the jaw wide. */
+  roar = 0;
+  /** World-space mouth position and breath direction, refreshed by animate(). */
+  mouth = V.Zero;
+  mouthDir = new V(0, 0, 1);
 
   constructor(land: Land, material: any) {
     this.ground = land;
@@ -340,7 +345,7 @@ export class Wyrm {
   private mask(jaw: boolean): void {
     const first = this.nv;
     const count = 36, steps = 52;
-    const open = 0.037 + 0.084 * M.s(0, 1, this.rest) * (0.5 + 0.5 * this.breath) + 0.071 * this.beat * M.s(-0.33, 0.82, M.cos(this.phase));
+    const open = 0.037 + 0.084 * M.s(0, 1, this.rest) * (0.5 + 0.5 * this.breath) + 0.071 * this.beat * M.s(-0.33, 0.82, M.cos(this.phase)) + 0.3 * this.roar;
     for (let j = 0; j <= steps; j++) {
       const k = Math.min(12, (j / 4) | 0);
       const f = j * 0.25 - k;
@@ -814,6 +819,14 @@ export class Wyrm {
     this.cloak(collar.sub(V.Z.scale(0.183)));
   }
 
+  /** Mouth point between the lips, in world space, plus the breath direction. */
+  private aimBreath(): void {
+    const open = 0.3 * this.roar;
+    const local = this.H(0, -0.06 - 0.5 * open, 1.9);
+    this.mouth = this.a.p.add(this.a.axis.localV(local));
+    this.mouthDir = this.a.axis.localV(this.head.local(0, -0.08 - 0.25 * open, 1)).unit;
+  }
+
   tip(side: number): V { return this.digit(6, 1, side); }
 
   poseRig(pose: Pose): void {
@@ -852,6 +865,7 @@ export class Wyrm {
     this.regalia();
     for (let s = -1; s <= 1; s += 2) { this.feet(s, true); this.feet(s, false); this.wing(s); }
     this.rider();
+    this.aimBreath();
     const t1 = performance.now();
 
     // Update draw range and mark only changed attributes dirty.
