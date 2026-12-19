@@ -26,6 +26,7 @@ import { createWakeMaterial } from "./render/tsl/wake.ts";
 import { WindBells } from "./world/windbells.ts";
 import { createWindBellsMaterial } from "./render/tsl/windbells.ts";
 import { createPostMaterial } from "./render/tsl/post.ts";
+import { skyTime } from "./render/tsl/common.ts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { groupByCell, looksUp } from "./render/views.ts";
 import { GameAudio } from "./audio/audio.ts";
@@ -186,7 +187,9 @@ async function boot(): Promise<void> {
   reflectionCamera.matrixAutoUpdate = false;
   reflectionCamera.matrixWorldAutoUpdate = false;
 
-  const sky = createSkyDome();
+  // The Grain field drives the sky's clouds as well as terrain and water detail.
+  const fieldTex = makeGrainTexture();
+  const sky = createSkyDome(fieldTex);
   scene.add(sky);
   const reflectionRT = new THREE.RenderTarget(960, 540, { type: THREE.HalfFloatType, depthBuffer: true });
   const riverObj = createRiverPlane(reflectionRT.texture);
@@ -494,6 +497,7 @@ async function boot(): Promise<void> {
     }
 
     if ((riverTime as any)?.value !== undefined) (riverTime as any).value = now * 0.001;
+    skyTime.value = now * 0.001;
     if (grove) {
       for (const obj of grove.group.children) {
         const m: any = (obj as any).material;
@@ -678,8 +682,7 @@ async function boot(): Promise<void> {
 
   try {
     const meshData = await loadLandInWorker((stage) => { loadingDetail.textContent = stage; });
-    loadingDetail.textContent = "Building field/slate textures...";
-    const fieldTex = makeGrainTexture();
+    loadingDetail.textContent = "Building slate texture...";
     const slateTex = makeSlateTexture();
 
     loadingDetail.textContent = "Building kingdom...";
