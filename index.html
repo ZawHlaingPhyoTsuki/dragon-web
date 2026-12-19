@@ -73,6 +73,23 @@
       #fullscreen:hover, #fullscreen:focus-visible { opacity: 1; }
       #fullscreen:focus-visible { outline: 2px solid #f6ca82; outline-offset: 2px; }
       #fullscreen svg { width: 22px; height: 22px; }
+      /* Original Type.hlsl Mist: the curtain on the way back to the cliff (R). */
+      #mist {
+        position: fixed; inset: 0; pointer-events: none; z-index: 9; opacity: 0;
+        background:
+          radial-gradient(ellipse at center, rgba(248, 216, 161, 0) 30%, rgba(248, 216, 161, 0.35) 100%),
+          linear-gradient(90deg, rgb(100, 151, 162), rgb(184, 186, 165) 50%, rgb(248, 216, 161));
+      }
+      .prefs { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 14px; margin-top: 14px; font-size: 14px; color: #e7efe8; }
+      .prefs button {
+        grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: center;
+        background: none; border: 0; padding: 0; margin: 0; text-align: left;
+        font: inherit; color: inherit; cursor: pointer; border-radius: 4px;
+      }
+      .prefs button:focus-visible { outline: 2px solid #f6ca82; outline-offset: 2px; }
+      .prefs button > span { padding: 3px 0; }
+      .prefs button:hover > span, .prefs button:focus-visible > span { color: #fff3d0; }
+      .prefs .state { color: #f6ca82; font-weight: 600; text-align: right; }
       #fullscreen .exit { display: none; }
       #fullscreen.on .enter { display: none; }
       #fullscreen.on .exit { display: block; }
@@ -103,7 +120,7 @@
         <div class="panel">
           <div class="title-main">Above the Forgotten Kingdom</div>
           <div class="title-sub">Press Space to take flight</div>
-          <div class="title-hint">Mouse steer · WASD / Arrows bank &amp; climb · Hold Space breathe fire · T tour · H help · M mute · P pause</div>
+          <div class="title-hint">WASD / Arrows bank &amp; climb · Hold Space breathe fire · F guided ride · R return · H help &amp; preferences · M mute · P pause</div>
         </div>
       </div>
 
@@ -112,17 +129,23 @@
           <h2>Controls</h2>
           <div class="help-grid">
             <div class="key">Space</div><div>Take off, then hold to breathe fire</div>
-            <div class="key">T</div><div>Toggle guided tour</div>
-            <div class="key">Mouse</div><div>Steer (look)</div>
             <div class="key">A / D / ← / →</div><div>Bank left / right</div>
-            <div class="key">W / S / ↑ / ↓</div><div>Climb / descend</div>
-            <div class="key">Shift / Ctrl</div><div>Flap harder / ease</div>
-            <div class="key">B / Right-click</div><div>Breathe fire (also works when perched)</div>
-            <div class="key">H</div><div>Show / hide help</div>
-            <div class="key">P</div><div>Pause</div>
-            <div class="key">M</div><div>Mute / unmute</div>
+            <div class="key">W / S / ↑ / ↓</div><div id="help-climb">Climb / dive</div>
+            <div class="key">Shift / Ctrl</div><div>Speed up / slow down</div>
+            <div class="key">X</div><div>Beat the wings</div>
+            <div class="key">Drag · Q / E</div><div>Look around in free flight</div>
+            <div class="key">B / Right-click</div><div>Breathe fire</div>
+            <div class="key">F / T</div><div>Start the guided ride, or take over</div>
+            <div class="key">R</div><div>Return to the cliff (again to skip the landing)</div>
+            <div class="key">H · P · M · Esc</div><div>Help · pause · mute · close</div>
           </div>
-          <div class="small">Preferences (mute) are saved locally.</div>
+          <div class="prefs" role="group" aria-label="Preferences">
+            <button type="button" data-pref="assist"><span class="key">G</span><span>Wind assist near the gold trail</span><span class="state" id="pref-assist">Off</span></button>
+            <button type="button" data-pref="comfort"><span class="key">C</span><span>Camera</span><span class="state" id="pref-comfort">Cinematic</span></button>
+            <button type="button" data-pref="invert"><span class="key">I</span><span>Pitch</span><span class="state" id="pref-invert">Normal</span></button>
+            <button type="button" data-pref="ultra"><span class="key">U</span><span>Graphics</span><span class="state" id="pref-ultra">High</span></button>
+          </div>
+          <div class="small">Click a preference or press its key. Preferences and mute are saved locally.</div>
         </div>
       </div>
 
@@ -133,6 +156,7 @@
         </div>
       </div>
 
+      <div id="mist"></div>
       <div id="caption"></div>
 
       <button id="fullscreen" type="button" aria-label="Full screen" title="Full screen">

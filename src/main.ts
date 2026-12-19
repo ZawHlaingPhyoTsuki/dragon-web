@@ -81,7 +81,9 @@ async function boot(): Promise<void> {
   // ?fog=1 turns on only the atmosphere.
   const enablePost = has("post") ? paramOn("post") : preset.post;
   const enableFog = enablePost || (params.has("fog") && params.get("fog") !== "0");
-  const scatterSteps = params.has("shafts") ? Math.max(0, Math.min(16, Math.round(Number(params.get("shafts")) || 0))) : 8;
+  // In-scattering steps: original High 10, Ultra 14; ?shafts=N fixes it.
+  const fixedSteps = params.has("shafts") ? Math.max(0, Math.min(16, Math.round(Number(params.get("shafts")) || 0))) : null;
+  const scatterSteps = fixedSteps ?? 8;
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || String(preset.density)) || preset.density));
   // ?still=21 holds the guided ride at 21 s (like the original's capture stills),
   // so screenshots and FPS can be compared in the same spot.
@@ -104,6 +106,7 @@ async function boot(): Promise<void> {
   const helpOverlay = document.getElementById("help-overlay");
   const pauseOverlay = document.getElementById("pause-overlay");
   const captionEl = document.getElementById("caption");
+  const mistEl = document.getElementById("mist");
 
   if (!app || !backendStatus || !fpsStatus || !msStatus || !drawsStatus || !trisStatus || !gpuStatus || !routeStatus || !loadingBanner || !loadingDetail || !hudEl || !titleOverlay || !helpOverlay || !pauseOverlay || !captionEl) {
     throw new Error("Required DOM elements not found.");
@@ -202,8 +205,10 @@ async function boot(): Promise<void> {
   const reflectionRT = new THREE.RenderTarget(Math.max(1, renderW >> 1), Math.max(1, renderH >> 1), { type: THREE.HalfFloatType, depthBuffer: true });
   const reflectionDepth = new THREE.DepthTexture(reflectionRT.width, reflectionRT.height);
   reflectionRT.depthTexture = reflectionDepth;
+  let fullReflection = false; // Ultra: full-size reflection, as in the original
   const sizeReflection = () => {
-    const w = Math.max(1, renderW >> 1), h = Math.max(1, renderH >> 1);
+    const shift = fullReflection ? 0 : 1;
+    const w = Math.max(1, renderW >> shift), h = Math.max(1, renderH >> shift);
     if (w === reflectionRT.width && h === reflectionRT.height) return;
     reflectionRT.setSize(w, h);
     reflectionDepth.image.width = w;
@@ -270,6 +275,46 @@ async function boot(): Promise<void> {
     pauseOverlay.classList.toggle("show", v && !!flight);
   };
 
+  type PrefKey = "assist" | "comfort" | "invert" | "ultra";
+  const prefLabel: Record<PrefKey, (on: boolean) => string> = {
+    assist: (on) => on ? "On" : "Off",
+    comfort: (on) => on ? "Steady" : "Cinematic",
+    invert: (on) => on ? "Inverted" : "Normal",
+    ultra: (on) => on ? "Ultra" : "High",
+  };
+  const prefNotice: Record<PrefKey, (on: boolean) => string> = {
+    assist: (on) => on ? "Wind assist on" : "Wind assist off",
+    comfort: (on) => on ? "Steady camera" : "Cinematic camera",
+    invert: (on) => on ? "Pitch inverted" : "Pitch normal",
+    ultra: (on) => on ? "Ultra graphics" : "High graphics",
+  };
+  const applyUltra = (on: boolean) => {
+    (postMat as any).steps.value = fixedSteps ?? (on ? 14 : 8);
+    fullReflection = on;
+    sizeReflection();
+  };
+  const showPrefs = () => {
+    if (!flight) return;
+    for (const k of ["assist", "comfort", "invert", "ultra"] as PrefKey[]) {
+      const el = document.getElementById("pref-" + k);
+      if (el) el.textContent = prefLabel[k](flight[k]);
+    }
+    const climb = document.getElementById("help-climb");
+    if (climb) climb.textContent = flight.invert ? "Dive / climb" : "Climb / dive";
+  };
+  const togglePref = (k: PrefKey) => {
+    if (!flight) return;
+    flight[k] = !flight[k];
+    prefs[k] = flight[k];
+    savePrefs();
+    showCaption(prefNotice[k](flight[k]), 1800);
+    showPrefs();
+    if (k === "ultra") applyUltra(flight.ultra);
+  };
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(".prefs button[data-pref]")) {
+    btn.addEventListener("click", () => { togglePref(btn.dataset.pref as PrefKey); btn.blur(); });
+  }
+
   window.addEventListener("keydown", (e) => {
     startAudio();
     keys.add(e.code);
@@ -290,9 +335,26 @@ async function boot(): Promise<void> {
       if (next) setHelp(false);
       showCaption(next ? "Paused" : "Resumed", 1200);
     }
-    if (e.code === "KeyT" && flight && !debug && flight.mode !== FlightState.Perched) {
-      flight.tour(); // toggle guided/free like original
+    if ((e.code === "KeyF" || e.code === "KeyT") && flight && !debug && !e.repeat) {
+      flight.tour(); // original F: start the guided ride, or take over from it
       titleOverlay.classList.remove("show");
+      setHelp(false);
+    }
+    if (e.code === "KeyR" && flight && !debug && !e.repeat) {
+      // Original R: through the mist to the final approach; again skips the landing.
+      flight.returnToCliff();
+      setHelp(false);
+      setPaused(false);
+    }
+    if (e.code === "Escape") {
+      setHelp(false);
+      setPaused(false);
+    }
+    if (!e.repeat) {
+      if (e.code === "KeyG") togglePref("assist");
+      if (e.code === "KeyC") togglePref("comfort");
+      if (e.code === "KeyI") togglePref("invert");
+      if (e.code === "KeyU") togglePref("ultra");
     }
     if (e.code === "Space") {
       e.preventDefault();
@@ -344,7 +406,7 @@ async function boot(): Promise<void> {
     const dx = e.clientX - lastMouseX;
     const dy = e.clientY - lastMouseY;
     lastMouseX = e.clientX; lastMouseY = e.clientY;
-    flight.orbitBy(dx * 0.0035, dy * 0.0035);
+    flight.orbitBy(dx * 0.0035, dy * 0.0035 * (flight.invert ? -1 : 1));
   });
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (e.button === 2) fireButton = false;
@@ -362,9 +424,9 @@ async function boot(): Promise<void> {
     if (keys.has("ControlLeft") || keys.has("ControlRight")) i.brake = 1;
     if (keys.has("KeyQ")) i.lookX -= 1;
     if (keys.has("KeyE")) i.lookX += 1;
-    if (keys.has("KeyR")) i.lookY += 1;
-    if (keys.has("KeyF")) i.lookY -= 1;
     if (keys.has("KeyX")) i.beat = 1;
+    // Original Game.cs: "Pitch inverted" reverses climb and vertical look.
+    if (flight?.invert) { i.climb = -i.climb; i.lookY = -i.lookY; }
     return i;
   }
 
@@ -452,6 +514,7 @@ async function boot(): Promise<void> {
         if (flight.mode === FlightState.Perched) titleOverlay.classList.toggle("show", !debug && !flight.help && !flight.paused);
       }
       pauseOverlay.classList.toggle("show", flight.paused);
+      if (mistEl) mistEl.style.opacity = flight.paused ? "0" : String(Math.min(1, flight.veil));
       helpOverlay.classList.toggle("show", flight.help && !flight.paused);
       const c = flight.camera;
       // Ported camera is D3D left-handed (r,u,f). Map to Three.js view by using
@@ -844,6 +907,8 @@ async function boot(): Promise<void> {
     if (typeof prefs.comfort === "boolean") flight.comfort = prefs.comfort;
     if (typeof prefs.invert === "boolean") flight.invert = prefs.invert;
     if (typeof prefs.ultra === "boolean") flight.ultra = prefs.ultra;
+    showPrefs();
+    applyUltra(flight.ultra);
     if (stillAt !== null && !debug) { flight.still = stillAt; flight.tour(); flight.step(emptyInput(), 0); }
     wyrm.animate(flight.pose);
     syncCrown(flight.pose);
