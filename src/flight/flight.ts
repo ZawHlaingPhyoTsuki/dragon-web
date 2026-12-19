@@ -37,6 +37,8 @@ export class Flight {
   zoom = 0;
   paused = false;
   help = false;
+  /** Guided-ride time (s) to hold the frame at, like the original's capture stills; < 0 = off. */
+  still = -1;
 
   readonly ground: Land;
   readonly obstacles: Bound[] = [];
@@ -218,7 +220,8 @@ export class Flight {
       return;
     }
     if (this.mode === FlightState.Leap || this.mode === FlightState.Guided) {
-      this.cinematic += dt;
+      const holding = this.mode === FlightState.Guided && this.still >= 0;
+      this.cinematic = holding ? this.still : this.cinematic + dt;
       this.pose = Journey.at(this.cinematic);
       this.camera = Journey.shot(this.pose);
       if (this.mode === FlightState.Leap) {
@@ -230,7 +233,7 @@ export class Flight {
         this.pose.flap *= progress; this.pose.spread *= progress;
         this.camera = Flight.blend(this.from, this.camera, M.s(0, 0.86, this.elapsed));
         if ((this.cinematic >= 4.3 && inputActive(input)) || this.cinematic >= 6.25) this.release();
-      } else if (inputActive(input) || this.cinematic >= Journey.Seconds) this.release();
+      } else if (!holding && (inputActive(input) || this.cinematic >= Journey.Seconds)) this.release();
       this.visit();
       this.stabilize();
       return;

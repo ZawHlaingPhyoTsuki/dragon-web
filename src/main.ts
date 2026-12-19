@@ -76,6 +76,9 @@ async function boot(): Promise<void> {
   const enablePost = params.has("post") && params.get("post") !== "0";
   const enableFog = params.has("fog") && params.get("fog") !== "0";
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || String(preset.density)) || preset.density));
+  // ?still=21 holds the guided ride at 21 s (like the original's capture stills),
+  // so screenshots and FPS can be compared in the same spot.
+  const stillAt = params.has("still") ? Math.max(0, Math.min(43, Number(params.get("still")) || 0)) : null;
   const fixedScale = params.has("scale") ? Math.max(0.25, Math.min(2, Number(params.get("scale")) || 1)) : null;
   let renderScale = fixedScale ?? preset.scaleStart;
 
@@ -161,7 +164,8 @@ async function boot(): Promise<void> {
   camera.position.set(18, 206, -52);
 
   const debug = isDebugMode();
-  const showHud = params.get("debug") === "hud";
+  // ?debug=hud shows stats in the debug fly camera; ?hud shows them in normal play.
+  const showHud = params.get("debug") === "hud" || params.has("hud");
   hudEl.classList.toggle("show", showHud);
 
   const prefsKey = "dragon-web-prefs";
@@ -758,14 +762,17 @@ async function boot(): Promise<void> {
     if (typeof prefs.comfort === "boolean") flight.comfort = prefs.comfort;
     if (typeof prefs.invert === "boolean") flight.invert = prefs.invert;
     if (typeof prefs.ultra === "boolean") flight.ultra = prefs.ultra;
+    if (stillAt !== null && !debug) { flight.still = stillAt; flight.tour(); flight.step(emptyInput(), 0); }
     wyrm.animate(flight.pose);
     scene.add(wyrm.mesh);
     breath = new Breath((p) => land.floor(p), createFlameMaterial, createSmokeMaterial);
     scene.add(breath.group);
 
     loadingBanner.classList.add("hidden");
-    if (!debug) titleOverlay.classList.add("show");
-    showCaption("Press Space to take flight", 2600);
+    if (!debug && stillAt === null) {
+      titleOverlay.classList.add("show");
+      showCaption("Press Space to take flight", 2600);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     loadingDetail.textContent = `Failed to load terrain: ${message}`;
