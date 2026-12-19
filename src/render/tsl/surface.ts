@@ -188,15 +188,17 @@ export function createTerrainMaterial(
 
   const mat = new MeshBasicNodeMaterial();
   const time = uniform(0);
-  const t = terrainColor(slateTex, fieldTex, roadsTex, positionWorld, normalize(normalWorld), time);
-  const n = t.normal;
-  const sun = normalize(SUN_DIR);
-  const ndl = clamp(dot(n, sun), 0.0, 1.0);
-  const ambient = mix(vec3(0.18, 0.22, 0.28), vec3(0.34, 0.46, 0.62), clamp(n.y.mul(0.5).add(0.5), 0.0, 1.0));
-  const ao = vertexColor().r;
-  const shadow = sunShadowNode ? sunShadowNode(positionWorld, n) : float(1);
+  // Build the layers inside Fn(): their .assign()/.mulAssign() steps (roads,
+  // ruts, rows, rock normals, upland, snow) are dropped outside a TSL stack.
   mat.colorNode = Fn(() => {
     If(mirrorMode.greaterThan(0.5).and(positionWorld.y.lessThan(-0.16)), () => { Discard(); });
+    const t = terrainColor(slateTex, fieldTex, roadsTex, positionWorld, normalize(normalWorld), time);
+    const n = t.normal;
+    const sun = normalize(SUN_DIR);
+    const ndl = clamp(dot(n, sun), 0.0, 1.0);
+    const ambient = mix(vec3(0.18, 0.22, 0.28), vec3(0.34, 0.46, 0.62), clamp(n.y.mul(0.5).add(0.5), 0.0, 1.0));
+    const ao = vertexColor().r;
+    const shadow = sunShadowNode ? sunShadowNode(positionWorld, n) : float(1);
     return t.color.mul(ambient.add(vec3(1.35, 1.1, 0.82).mul(ndl).mul(shadow))).mul(ao);
   })();
 

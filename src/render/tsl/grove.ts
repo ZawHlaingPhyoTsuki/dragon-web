@@ -47,7 +47,7 @@ export function createGroveNearMaterial(leavesTex: any, originAttr: any, tintAtt
     const rz = n.x.mul(s).add(n.z.mul(c));
     n.x.assign(rx); n.z.assign(rz);
     return normalize(n);
-  });
+  })();
   mat.normalNode = nNode;
 
   mat.colorNode = Fn(() => {

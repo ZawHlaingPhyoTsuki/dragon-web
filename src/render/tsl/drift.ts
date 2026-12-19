@@ -3,7 +3,7 @@ import { MeshBasicNodeMaterial, DoubleSide } from "three/webgpu";
 import {
   abs, attribute, clamp, cos, sin, dot, float, Fn, If, Discard,
   mix, normalize, positionLocal, uniform, vec2, vec3, vec4,
-  instancedBufferAttribute, positionWorld, cameraPosition, fract, sign, max,
+  instancedBufferAttribute, positionWorld, cameraPosition, fract, sign, max, texture,
 } from "three/tsl";
 import { SUN_DIR } from "./common.ts";
 

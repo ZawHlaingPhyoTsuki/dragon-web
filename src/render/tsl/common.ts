@@ -33,8 +33,10 @@ export function skyBase(rdInput: any) {
     pow(mu, float(4.2)),
   );
 
-  const col = mix(horizon, blue, float(1).sub(exp(max(y, 0.0).mul(-7.91)))).toVar();
-  col.addAssign(
+  // A plain expression (no .addAssign) so it also works outside a TSL Fn();
+  // the sky dome builds it outside one and the sun glow was being dropped.
+  const col = mix(horizon, blue, float(1).sub(exp(max(y, 0.0).mul(-7.91))));
+  return col.add(
     vec3(1.0, 0.454, 0.163).mul(
       pow(mu, float(9))
         .mul(0.52)
@@ -42,6 +44,5 @@ export function skyBase(rdInput: any) {
         .add(pow(mu, float(670)).mul(3.13)),
     ),
   );
-  return col;
 }
 

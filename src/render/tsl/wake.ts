@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { MeshBasicNodeMaterial, DoubleSide, AdditiveBlending } from "three/webgpu";
-import { attribute, clamp, float, Fn, If, Discard, mix, positionWorld, vec3, vec4, uniform } from "three/tsl";
+import { abs, attribute, clamp, float, Fn, If, Discard, mix, positionWorld, vec3, vec4, uniform } from "three/tsl";
 
 export function createWakeMaterial() {
   const mat = new MeshBasicNodeMaterial({ side: DoubleSide, transparent: true, blending: AdditiveBlending, depthWrite: false });
