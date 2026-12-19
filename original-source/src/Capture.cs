@@ -54,9 +54,7 @@ static class Capture {
         }
     }
     static void MemoryHeadroom(){
-        while(Budget.Free()<6.18f){
-            Console.WriteLine("Delaying capture for more system memory.");Thread.Sleep(12000);
-        }
+        // Memory check removed.
     }
     public static void Render(string[] args){
         int frame=Next(),end=Journey.Count;

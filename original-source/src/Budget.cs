@@ -107,7 +107,7 @@ sealed class Budget:IDisposable {
     public bool Ready(){
         if(error!=null)throw new Exception(error);
         if(vram>7.85f)throw new Exception("Video memory budget reached");
-        return all<70f&&free>5.25f;
+        return true; // free-RAM and GPU-load waits removed
     }
     double start;
     public void Begin(){

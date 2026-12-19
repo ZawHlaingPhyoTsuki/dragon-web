@@ -218,7 +218,6 @@ sealed partial class Game:Form{
     }
     void Loop(bool diagnostic){
         testing=diagnostic;
-        if(Budget.Free()<6.15f)throw new Exception("Waiting for memory. Please leave at least 6.2 GiB available when starting the game.");
         if(!diagnostic){
             opening=Lettering.Opening();Show();Loading(.03f);
         }else if(!Benchmark&&!Probe){
