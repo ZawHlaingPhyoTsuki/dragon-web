@@ -3,9 +3,13 @@ import { MeshBasicNodeMaterial, DoubleSide } from "three/webgpu";
 import {
   abs, attribute, clamp, cos, dot, float, Fn, If, Discard,
   mix, normalize, positionLocal, sin, texture, uniform, vec2, vec3, vec4,
-  instancedBufferAttribute,
+  instancedBufferAttribute, cameraPosition, length, screenCoordinate,
 } from "three/tsl";
-import { SUN_DIR } from "./common.ts";
+import { SUN_DIR, ease, igrain } from "./common.ts";
+import { GROVE_FADE_FAR_END, GROVE_FADE_FAR_START, GROVE_FADE_NEAR_END, GROVE_FADE_NEAR_START, GROVE_IMPOSTOR } from "../../world/grove.ts";
+
+/** 1 while the tree should be drawn as a mesh, 0 once handed over to its billboard. */
+export const groveLod = uniform(1);
 
 export function createGroveNearMaterial(leavesTex: any, originAttr: any, tintAttr: any, seedAttr: any): MeshBasicNodeMaterial {
   const mat = new MeshBasicNodeMaterial({ side: DoubleSide });
@@ -52,6 +56,9 @@ export function createGroveNearMaterial(leavesTex: any, originAttr: any, tintAtt
     const isLeaf = dmat.greaterThan(0.5);
     const leaf = texture(leavesTex, uv);
     If(isLeaf.and(leaf.a.lessThan(0.38)), () => { Discard(); });
+    // Original Tree(): dithered fade out as the billboard takes over.
+    const lod = ease(GROVE_FADE_NEAR_END, GROVE_FADE_NEAR_START, length(cameraPosition.sub(iOrigin.xyz)));
+    If(groveLod.greaterThan(0.5).and(lod.lessThan(igrain(screenCoordinate))), () => { Discard(); });
 
 
     const n = nNode;
@@ -98,6 +105,10 @@ export function createGroveFarMaterial(mapleTex: any, firTex: any, originAttr: a
     const aFir = texture(firTex, uv);
     const a = kindFir.select(aFir, aMaple);
     If(a.a.lessThan(0.38), () => { Discard(); });
+    // Original Stand(): a near tree's billboard fades in (dithered) as its mesh fades out.
+    const impostor = iSeed.z.lessThan(GROVE_IMPOSTOR + 0.5);
+    const fadeIn = ease(GROVE_FADE_FAR_START, GROVE_FADE_FAR_END, length(cameraPosition.sub(iOrigin.xyz)));
+    If(impostor.and(fadeIn.lessThan(igrain(screenCoordinate))), () => { Discard(); });
 
 
     const n = normalize(vec3(0, 1, 0.2));

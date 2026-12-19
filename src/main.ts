@@ -13,7 +13,7 @@ import { createWorldSolidMaterial } from "./render/tsl/worldSolid.ts";
 import { Stone } from "./world/stone.ts";
 import { Herons } from "./world/herons.ts";
 import { Grove } from "./world/grove.ts";
-import { createGroveNearMaterial, createGroveFarMaterial } from "./render/tsl/grove.ts";
+import { createGroveNearMaterial, createGroveFarMaterial, groveLod } from "./render/tsl/grove.ts";
 import { makeLeavesTexture, makeTreeTexture, makeGrassTexture, makeFallingTexture } from "./world/botanical.ts";
 import { Meadow } from "./world/meadow.ts";
 import { createMeadowMaterial } from "./render/tsl/meadow.ts";
@@ -68,6 +68,7 @@ async function boot(): Promise<void> {
   const enableTreesNear = paramOn("treesnear") && !params.has("notreesnear");
   const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
   const enableTreeCull = paramOn("treecull") && !params.has("notreecull");
+  const enableTreeLod = paramOn("treelod") && !params.has("notreelod"); // ?treelod=0 draws every near maple in 3D
   const enableGrass = params.has("grass") && params.get("grass") !== "0";
   const enableFalls = paramOn("falls") && !params.has("nofalls");
   const enableDrift = paramOn("drift") && !params.has("nodrift");
@@ -644,7 +645,7 @@ async function boot(): Promise<void> {
       const g = grove?.visible;
       const treeInfo = g ? ` treesN=${g.near}/${grove!.nearTrees.length} treesF=${g.far}/${grove!.distant.length} tcull=${g.culled?1:0}` : '';
       const grassInfo = meadow ? ` grass=${meadow.visible.count}/${meadow.instances.length}` : '';
-      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
+      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} tlod=${enableTreeLod?1:0} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
         : `${mode} · Space takeoff, then hold to breathe fire · T tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
@@ -681,6 +682,8 @@ async function boot(): Promise<void> {
       grove.showNear = enableTreesNear;
       grove.showFar = enableTreesFar;
       grove.cull = enableTreeCull;
+      grove.lod = enableTreeLod;
+      groveLod.value = enableTreeLod ? 1 : 0;
       scene.add(grove.group);
     }
 

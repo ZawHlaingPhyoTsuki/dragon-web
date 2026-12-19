@@ -15,12 +15,19 @@ type Block = { cx: number; cy: number; cz: number; r: number; items: number[] };
 const TYPES = 4;
 const BARK = V.hex(0x48312c);
 
-export const GROVE_NEAR_MAX = 99999; // no visible pop-in limit
-export const GROVE_FAR_MIN = 0;
-export const GROVE_FADE_NEAR_START = 99999;
-export const GROVE_FADE_NEAR_END = 99999;
-export const GROVE_FADE_FAR_START = 0;
-export const GROVE_FADE_FAR_END = 0;
+// Near-tree level of detail, as in the original Grove.cs Prepare and Grove.hlsl:
+// detailed maples are drawn within GROVE_NEAR_MAX and fade out (dithered) from
+// GROVE_FADE_NEAR_START to GROVE_FADE_NEAR_END; beyond GROVE_FAR_MIN the same
+// tree is also drawn as a billboard that fades in from GROVE_FADE_FAR_START to
+// GROVE_FADE_FAR_END. The overlap is a crossfade, so there is no visible pop.
+export const GROVE_NEAR_MAX = 215;
+export const GROVE_FAR_MIN = 152;
+export const GROVE_FADE_NEAR_START = 156;
+export const GROVE_FADE_NEAR_END = 212;
+export const GROVE_FADE_FAR_START = 154;
+export const GROVE_FADE_FAR_END = 211;
+/** Billboard seed.z flag for a near tree drawn as a distant billboard. */
+export const GROVE_IMPOSTOR = -1;
 
 function pad(m: Shapes, r: Rand, p: V, scale: number, col: V, away: V): void {
   for (let i = 0; i < 5; i++) {
@@ -155,6 +162,8 @@ export class Grove {
   showNear = true;
   showFar = true;
   cull = true;
+  /** Distance LOD for near trees (original behaviour). Off draws every in-view maple in 3D. */
+  lod = true;
 
   constructor(
     land: Land,
@@ -166,7 +175,8 @@ export class Grove {
     this.density = Math.max(0.25, Math.min(1, density));
 
     this.placeTrees();
-    this.maxFar = this.distant.length;
+    // Room for every near tree too, drawn as a billboard when far away.
+    this.maxFar = this.distant.length + this.nearTrees.length;
     this.nearBlocks.push(...makeBlocks(this.nearTrees, 260));
     this.farBlocks.push(...makeBlocks(this.distant, 235));
 
@@ -310,6 +320,7 @@ export class Grove {
   private readonly _sphere = new Sphere();
   private readonly _lastCam = new Vector3(Infinity, Infinity, Infinity);
   private _lastProj = new Float32Array(16);
+  private readonly _impostors: GroveInstance[] = [];
 
   /** Visible instance counts after last prepare (for HUD/debug). */
   readonly visible = { near: 0, far: 0, nearBlocks: 0, farBlocks: 0, culled: true };
@@ -355,6 +366,11 @@ export class Grove {
       a.seed.array[o] = t.seed; a.seed.array[o+1] = t.rnd; a.seed.array[o+2] = t.kind; a.seed.array[o+3] = t.rnd;
       counts[ti] = n + 1;
     };
+    // Near trees past GROVE_FAR_MIN are also drawn as billboards (pushed below).
+    const impostors: GroveInstance[] = this._impostors;
+    impostors.length = 0;
+    const nearMax2 = GROVE_NEAR_MAX * GROVE_NEAR_MAX;
+    const farMin2 = GROVE_FAR_MIN * GROVE_FAR_MIN;
     if (this.showNear) {
       for (const b of this.nearBlocks) {
         if (this.cull) {
@@ -362,7 +378,14 @@ export class Grove {
           if (!this._frustum.intersectsSphere(this._sphere)) continue;
         }
         nearBlocksVisible++;
-        for (const idx of b.items) pushNear(this.nearTrees[idx]);
+        for (const idx of b.items) {
+          const t = this.nearTrees[idx];
+          if (!this.lod) { pushNear(t); continue; }
+          const dx = t.p.x - camPos.x, dy = t.p.y - camPos.y, dz = t.p.z - camPos.z;
+          const d2 = dx * dx + dy * dy + dz * dz;
+          if (d2 < nearMax2) pushNear(t);
+          if (d2 > farMin2) impostors.push(t);
+        }
       }
     }
     let nearTotal = 0;
@@ -389,6 +412,15 @@ export class Grove {
       fn++;
     };
     if (this.showFar) {
+      for (const t of impostors) {
+        if (fn >= this.maxFar) break;
+        // Original Stand impostor: trunk kept at its true base, crown tint * .868.
+        const o = fn * 4;
+        this.farOrigin.array[o] = t.p.x; this.farOrigin.array[o+1] = t.p.y - 0.97 * t.size; this.farOrigin.array[o+2] = t.p.z; this.farOrigin.array[o+3] = t.size;
+        this.farTint.array[o] = t.col.x * 0.868; this.farTint.array[o+1] = t.col.y * 0.868; this.farTint.array[o+2] = t.col.z * 0.868; this.farTint.array[o+3] = t.a;
+        this.farSeed.array[o] = 1; this.farSeed.array[o+1] = t.seed; this.farSeed.array[o+2] = GROVE_IMPOSTOR; this.farSeed.array[o+3] = t.rnd;
+        fn++;
+      }
       for (const b of this.farBlocks) {
         if (this.cull) {
           this._sphere.center.set(b.cx, b.cy, b.cz); this._sphere.radius = b.r;

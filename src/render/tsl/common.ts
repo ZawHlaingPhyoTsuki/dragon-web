@@ -1,7 +1,20 @@
-import { clamp, dot, exp, float, max, mix, normalize, pow, vec3 } from "three/tsl";
+import { clamp, dot, exp, float, fract, max, mix, normalize, pow, vec3 } from "three/tsl";
 
 // Normalized direction matching the original scene sun (301, 318, 912).
 export const SUN_DIR = vec3(0.29752889, 0.31433285, 0.9014829);
+
+// Original Common.hlsl ease(): smoothstep that also accepts a > b.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function ease(a: number, b: number, x: any) {
+  const f = clamp(float(x).sub(a).div(b - a), 0.0, 1.0);
+  return f.mul(f).mul(float(3).sub(f.mul(2)));
+}
+
+// Original Common.hlsl igrain(): interleaved-gradient dither from pixel coordinates.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export function igrain(pixel: any) {
+  return fract(fract(pixel.x.mul(0.06711056).add(pixel.y.mul(0.00583715))).mul(52.982189));
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function skyBase(rdInput: any) {
