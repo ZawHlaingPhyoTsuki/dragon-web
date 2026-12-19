@@ -166,6 +166,7 @@ async function boot(): Promise<void> {
     sceneDepth.image.width = renderW;
     sceneDepth.image.height = renderH;
     sceneDepth.needsUpdate = true;
+    sizeReflection();
   };
 
   const scene = new THREE.Scene();
@@ -190,17 +191,28 @@ async function boot(): Promise<void> {
   const shadowMats = [createShadowDepthMaterial(0), createShadowDepthMaterial(1), createShadowDepthMaterial(2)];
   const shadowCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
   const shadowState = { lastOuter: -999, outerCenter: new THREE.Vector3() };
-  const reflectionCamera = new THREE.PerspectiveCamera(54, 960 / 540, 0.32, 24500);
+  const reflectionCamera = new THREE.PerspectiveCamera(54, 16 / 9, 0.32, 24500);
   reflectionCamera.matrixAutoUpdate = false;
   reflectionCamera.matrixWorldAutoUpdate = false;
 
   const sky = createSkyDome(fieldTex);
   scene.add(sky);
-  const reflectionRT = new THREE.RenderTarget(960, 540, { type: THREE.HalfFloatType, depthBuffer: true });
-  const riverObj = createRiverPlane(reflectionRT.texture);
-  const river = riverObj.mesh;
-  const riverTime = (riverObj as any).timeUniform;
-  scene.add(river);
+  // Planar reflection at half the render size (original High: 960x540 at
+  // 1920x1080). Alpha marks reflected geometry; depth gives its range.
+  const reflectionRT = new THREE.RenderTarget(Math.max(1, renderW >> 1), Math.max(1, renderH >> 1), { type: THREE.HalfFloatType, depthBuffer: true });
+  const reflectionDepth = new THREE.DepthTexture(reflectionRT.width, reflectionRT.height);
+  reflectionRT.depthTexture = reflectionDepth;
+  const sizeReflection = () => {
+    const w = Math.max(1, renderW >> 1), h = Math.max(1, renderH >> 1);
+    if (w === reflectionRT.width && h === reflectionRT.height) return;
+    reflectionRT.setSize(w, h);
+    reflectionDepth.image.width = w;
+    reflectionDepth.image.height = h;
+    reflectionDepth.needsUpdate = true;
+  };
+  // Built once the gorge (and its waterfalls) exist.
+  let river: THREE.Mesh | null = null;
+  let riverU: ReturnType<typeof createRiverPlane> | null = null;
 
   const sun = new THREE.DirectionalLight(0xffebd1, 2.2);
   sun.position.set(301, 318, 912);
@@ -218,6 +230,7 @@ async function boot(): Promise<void> {
     sceneDepth.image.width = renderW;
     sceneDepth.image.height = renderH;
     sceneDepth.needsUpdate = true;
+    sizeReflection();
   };
   window.addEventListener("resize", onResize);
   document.addEventListener("fullscreenchange", () => requestAnimationFrame(onResize));
@@ -501,7 +514,16 @@ async function boot(): Promise<void> {
       fly.update(dt);
     }
 
-    if ((riverTime as any)?.value !== undefined) (riverTime as any).value = now * 0.001;
+    if (riverU) {
+      riverU.timeUniform.value = now * 0.001;
+      if (flight) {
+        const pose = flight.pose;
+        riverU.beastUniform.value.set(pose.p.x, pose.p.y, pose.p.z);
+        riverU.aheadUniform.value.set(pose.axis.f.x, pose.axis.f.y, pose.axis.f.z);
+        riverU.windUniform.value = pose.wind;
+        riverU.ultraUniform.value = flight.ultra ? 1 : 0;
+      }
+    }
     skyTime.value = now * 0.001;
     if (grove) {
       for (const obj of grove.group.children) {
@@ -524,7 +546,9 @@ async function boot(): Promise<void> {
     if (enableReflection && !viewMissesWater) {
       mirrorMode.value = 1;
       reflectionCamera.fov = camera.fov;
-      reflectionCamera.aspect = 960 / 540;
+      // Same projection as the main camera, so screen UVs line up with the
+      // reflected image at any window shape (it was fixed at 16:9).
+      reflectionCamera.aspect = camera.aspect;
       reflectionCamera.near = camera.near;
       reflectionCamera.far = camera.far;
       if (flight && !debug) {
@@ -559,25 +583,30 @@ async function boot(): Promise<void> {
         reflectionCamera.projectionMatrix.copy(camera.projectionMatrix);
         reflectionCamera.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
       }
-      const wasRiverVisible = river.visible;
+      const wasRiverVisible = river ? river.visible : false;
       const wasGroveVisible = grove ? grove.group.visible : false;
       const wasMeadowVisible = meadow ? meadow.group.visible : false;
       const wasFallsVisible = cataracts ? cataracts.group.visible : false;
       const wasDriftVisible = drift ? drift.group.visible : false;
       const wasWakesVisible = wakes ? wakes.mesh.visible : false;
       const wasBellsVisible = windBells ? windBells.group.visible : false;
-      river.visible = false;
+      if (river) river.visible = false;
+      sky.visible = false; // sky comes from the water shader, where alpha is 0
       if (grove) grove.group.visible = false; // trees out of reflection pass for now
       if (meadow) meadow.group.visible = false;
       if (cataracts) cataracts.group.visible = false;
       if (drift) drift.group.visible = false;
       if (wakes) wakes.mesh.visible = false;
       if (windBells) windBells.group.visible = false;
+      const clearAlpha = renderer.getClearAlpha();
+      renderer.setClearAlpha(0);
       renderer.setRenderTarget(reflectionRT);
       renderer.clear();
       renderer.render(scene, reflectionCamera);
       renderer.setRenderTarget(null);
-      river.visible = wasRiverVisible;
+      renderer.setClearAlpha(clearAlpha);
+      sky.visible = true;
+      if (river) river.visible = wasRiverVisible;
       if (grove) grove.group.visible = wasGroveVisible;
       if (meadow) meadow.group.visible = wasMeadowVisible;
       if (cataracts) cataracts.group.visible = wasFallsVisible;
@@ -608,7 +637,7 @@ async function boot(): Promise<void> {
       }
       updateShadowUniforms(cascades);
       sky.visible = false;
-      river.visible = false;
+      if (river) river.visible = false;
       if (herons) herons.mesh.visible = false;
       if (grove) grove.group.visible = false; // trees out of shadow pass for now
       if (meadow) meadow.group.visible = false;
@@ -632,7 +661,7 @@ async function boot(): Promise<void> {
       scene.overrideMaterial = null;
       renderer.setRenderTarget(null);
       sky.visible = true;
-      river.visible = true;
+      if (river) river.visible = true;
       if (herons) herons.mesh.visible = true;
       if (grove) grove.group.visible = true;
       if (meadow) meadow.group.visible = true;
@@ -706,6 +735,10 @@ async function boot(): Promise<void> {
     loadingDetail.textContent = "Building stone and gorge...";
     const stone = new Stone(land, null);
     const roadsTex = kingdom.paths.bakeTexture();
+    riverU = createRiverPlane(reflectionRT.texture, reflectionDepth, fieldTex,
+      stone.falls.map((f) => ({ x: f.p.x, z: f.p.z, width: f.width })), sunShadowNode);
+    river = riverU.mesh;
+    scene.add(river);
 
     if (enableTrees) {
       loadingDetail.textContent = "Growing grove...";
