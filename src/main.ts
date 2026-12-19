@@ -33,10 +33,11 @@ import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateC
 import { Wyrm } from "./world/wyrm.ts";
 import { Breath } from "./world/breath.ts";
 import { createFlameMaterial, createSmokeMaterial, breathCamRight, breathCamUp, breathTime } from "./render/tsl/breath.ts";
-import { fireGlowAmt, fireGlowPos } from "./render/tsl/crown.ts";
+import { crownBeast, crownBodyF, crownBodyR, crownBodyU, fireGlowAmt, fireGlowPos } from "./render/tsl/crown.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 import { Journey } from "./flight/journey.ts";
 import { V } from "./core/geometry.ts";
+import type { Pose } from "./flight/journey.ts";
 import { Flight, FlightState, emptyInput, type Input } from "./flight/flight.ts";
 
 function isDebugMode(): boolean {
@@ -364,6 +365,15 @@ async function boot(): Promise<void> {
   };
   gpuStatus.textContent = getGpuName();
 
+  // Body frame for the dragon material (original Art.cs sets C[16], C[17], AHEAD, BEAST).
+  const syncCrown = (pose: Pose) => {
+    const a = pose.axis;
+    crownBodyR.value.set(a.r.x, a.r.y, a.r.z);
+    crownBodyU.value.set(a.u.x, a.u.y, a.u.z);
+    crownBodyF.value.set(a.f.x, a.f.y, a.f.z);
+    crownBeast.value.set(pose.p.x, pose.p.y, pose.p.z);
+  };
+
   const animate = (now: number): void => {
     const dt = Math.min((now - lastTime) * 0.001, 0.1);
     const frameMs = now - lastTime;
@@ -394,7 +404,7 @@ async function boot(): Promise<void> {
         wyrmTime += dt;
         const pose = flight ? flight.pose : Journey.at(0.081);
         if (!flight) pose.time = wyrmTime;
-        if (enableDragonUpdate) wyrm.animate(pose);
+        if (enableDragonUpdate) { wyrm.animate(pose); syncCrown(pose); }
       }
       if (grove) grove.prepare(camera);
       if (meadow) {
@@ -442,7 +452,7 @@ async function boot(): Promise<void> {
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       const breathing = (spaceFire || keys.has("KeyB") || fireButton) && !flight.paused && !flight.help;
       if (wyrm && breath) wyrm.roar = breath.level;
-      if (wyrm && enableDragonUpdate) wyrm.animate(flight.pose);
+      if (wyrm && enableDragonUpdate) { wyrm.animate(flight.pose); syncCrown(flight.pose); }
       if (wyrm && breath) {
         breath.update(flight.paused ? 0 : dt, breathing, wyrm.mouth, wyrm.mouthDir);
         const hot = wyrm.mouth.add(wyrm.mouthDir.scale(3.5));
@@ -785,6 +795,7 @@ async function boot(): Promise<void> {
     if (typeof prefs.ultra === "boolean") flight.ultra = prefs.ultra;
     if (stillAt !== null && !debug) { flight.still = stillAt; flight.tour(); flight.step(emptyInput(), 0); }
     wyrm.animate(flight.pose);
+    syncCrown(flight.pose);
     scene.add(wyrm.mesh);
     breath = new Breath((p) => land.floor(p), createFlameMaterial, createSmokeMaterial);
     scene.add(breath.group);
