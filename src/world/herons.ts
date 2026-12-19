@@ -2,6 +2,7 @@
 import * as THREE from "three/webgpu";
 import {
   attribute,
+  clamp,
   cos,
   dot,
   float,

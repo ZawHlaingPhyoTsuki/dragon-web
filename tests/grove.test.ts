@@ -1,13 +1,22 @@
 import { describe, expect, it } from "vitest";
 import * as THREE from "three/webgpu";
 import { Frustum, Matrix4, Sphere } from "three/webgpu";
-import { GROVE_FAR_MIN, GROVE_NEAR_MAX } from "../src/world/grove.ts";
+import {
+  GROVE_FADE_FAR_END, GROVE_FADE_FAR_START, GROVE_FADE_NEAR_END, GROVE_FADE_NEAR_START, GROVE_FAR_MIN, GROVE_NEAR_MAX,
+} from "../src/world/grove.ts";
 
 describe("grove culling / handover", () => {
-  it("has no visible distance pop-in limits for in-view trees", () => {
-    // Near and far trees are both drawn in view; no close/far pop cutoff.
-    expect(GROVE_FAR_MIN).toBe(0);
-    expect(GROVE_NEAR_MAX).toBeGreaterThanOrEqual(99999);
+  it("crossfades near meshes into billboards with no visible pop", () => {
+    // Original Grove.cs: meshes within 215 m, billboards beyond 152 m.
+    expect(GROVE_NEAR_MAX).toBe(215);
+    expect(GROVE_FAR_MIN).toBe(152);
+    // Both representations exist across the whole fade band, so nothing pops.
+    expect(GROVE_FAR_MIN).toBeLessThan(GROVE_FADE_FAR_START);
+    expect(GROVE_FADE_NEAR_END).toBeLessThan(GROVE_NEAR_MAX);
+    // The mesh is still fully drawn when the billboard starts to appear,
+    // and the billboard is fully drawn before the mesh is gone.
+    expect(GROVE_FADE_NEAR_START).toBeGreaterThan(GROVE_FADE_FAR_START);
+    expect(GROVE_FADE_FAR_END).toBeLessThan(GROVE_FADE_NEAR_END);
   });
 
   it("frustum culling keeps trees behind when camera turns around", () => {

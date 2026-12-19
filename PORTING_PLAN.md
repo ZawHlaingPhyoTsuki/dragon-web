@@ -215,6 +215,8 @@
 5. **Verification Gate:** Port `RideTest.Path`, `RideTest.HardTurns`, and `Timing.CheckInputs` into Vitest and assert zero NaNs, safe terrain/arch clearance, and accurate bell triggers; visually fly the Reedcrown in free flight and 43s guided tour (`F`).
 
 ### Phase 3 — Shadows, Planar Water Reflections & Static World
+
+**Phase 3 status (water, Dec 2026):** the river uses a port of `Surface.hlsl` mat 1 (`src/render/river.ts`): ripples, dragon wake, fresnel, sky reflection, mirror blend with range fade, sun glare, bank foam from the mirror depth, waterfall rings and sparkle. The mirror pass is half the render size (full size in Ultra), uses the main camera's aspect, and is skipped when the view cannot see the water (`looksUp`, from `Painter.cs`). Kingdom and stone geometry is merged per cell so off-screen cells are culled.
 1. Implement 3-cascade directional shadow maps (`2048²`, `2048²`, `3072²`, with outer cascade `3.1s` caching in live mode) + `sunShadow` 4-tap PCF in `tsl/common.ts`.
 2. Implement planar inverted-camera water reflection pass (`960×540` in `High`, `1920×1080` in `Ultra`) with `p.y < -0.16` discard and `MirrorDepth` shoreline foam.
 3. Port `Shapes.ts`, `Kingdom.cs`, `Manors.cs`, `Orchard.cs`, `WindRoad.cs` (pagodas, keeps, torii gates, cabins, bridges, lanterns, waving flags `mat=10`, chasm suspension road).
@@ -225,10 +227,12 @@
 
 **Phase 4 part 1 status (Ink/Botanical/Grove, partial):** ported `Ink` (canvas RGBA atlas), `Botanical` (grass/leaves/falling/tree textures), and `Grove` placement + instanced rendering (near maple meshes by type + distant crossed-quad billboards) with a compact TSL grove shader. Tree collisions wired into `Flight` (near tree bounds). `?trees=0` disables trees; `?density=0.25..1` (default `0.5`) thins placement.
 
+**Grove LOD status (Dec 2026):** near maples follow `Grove.cs`: 3D meshes inside 215 m, billboards beyond 152 m, and a screen-dithered crossfade between them, so trees no longer pop. `?treelod=0` turns the crossfade off.
+
 **Trees left out / simplified (for now):**
 - Trees excluded from reflection and shadow passes (hidden during those passes).
 - Near maple shadow-cast variant geometry not used (no tree shadows).
-- Distant crowns use fixed 3-crossed-quad LOD (no 12/18/42 distance LOD switching); coarse frustum/distance culling only.
+- Distant crowns use fixed 3-crossed-quad billboards (no 12/18/42 vertex tiers); near meshes now crossfade into them (see above).
 - Grove shader is a simplified TSL port (no full original canopy-light/passage/BEAST cutout/water-reflection parity, no fir-specific silhouette depth tiers).
 - No depth sorting of near instances; no per-pass light-space ordering.
 - `Meadow`, waterfalls, particles, birds beyond existing herons not ported.
@@ -237,7 +241,7 @@
 - Dragon CPU build allocates heavily per frame (`Wyrm`/`V` objects, ~22 ms/frame CPU build measured); needs allocation-free/typed-array builder path.
 - High draw calls from separate meshes (terrain tiles, kingdom/stone pieces, per-type grove meshes) — merge/instance/cull more aggressively.
 - Shadow pass renders full scene 3×/frame (all cascades) with `scene.overrideMaterial`; reflection renders full scene; both need tighter culling/skip policy.
-- No frustum culling for kingdom/stone groups; no distance/occlusion culling beyond grove.
+- Kingdom/stone groups are merged per cell and frustum-culled per cell; no occlusion culling.
 - Consider lower default shadow/reflection cost on low-end GPUs (adaptive scale/quality).
 
 1. Port `Ink.cs` & `Botanical.cs` to Canvas 2D (`Grass`, `Leaves`, `Falling`, `Maple`, `Fir`).
@@ -248,7 +252,7 @@
 
 ### Phase 5 — Volumetric Clouds, Atmosphere, Post-Processing & TAA
 
-**Phase 5 part 1 status (partial / off by default):** compact Atmosphere haze/fog + Grade tone curve/color grading ported to `src/render/tsl/post.ts` (manual RT + fullscreen quad). **Off by default** (`?post=1` / `?fog=1` to enable) because color grading is unfinished and currently looks washed out / low-contrast vs original; needs tuning against `Air.hlsl`. Volumetric god-rays and DOF skipped.
+**Phase 5 status (Dec 2026):** `src/render/tsl/post.ts` now ports `Air.hlsl` Atmosphere (ground fog, river-bank fog, mist, local fog, ridge, sheets, horizon, and an 8-step in-scattering loop with woodland/chasm/gleam shafts; 14 steps in Ultra) and Grade (tints, vignette, curve, saturation, deep shadows). The washed-out look was a colour pipeline bug: the scene target was 8-bit linear (clipped highlights, banded darks) and the grade's display gamma was encoded a second time by the renderer. The scene target is now half-float with 4× MSAA and the output cancels the screen encode. Post is **on by default for High** and off for Low (`?post=0|1`, `?shafts=N`). The sky dome uses the original `sky()` cirrus/altocumulus clouds. Still missing: volumetric `Vapor` clouds (the 2D Grain field stands in for `Vapor` in the fog), shadow-map shading of the shafts, contact shadows, Bloom, DOF and TAA.
 
 **Deferred (for now):** rest of Phase 5 (volumetric clouds, full Atmosphere god-rays/contact shadows, Bloom, full Grade/DOF parity, TAA/Resolve/Display, landmark frame audit) deferred until after Phase 6/audio per current priority.
 
@@ -263,6 +267,8 @@
 3. **Verification Gate:** Side-by-side visual audit against the 16 landmark frames described in `README.md` (`Stills` list in `Capture.cs`) on both WebGPU and WebGL2.
 
 ### Phase 6 — Procedural Audio (`Score` & `AudioWorklet`) and UI (`Lettering`)
+
+**Phase 6 status (controls, Dec 2026):** the `Game.cs` key map is wired: F/T guided ride, R return to the cliff (with the `Type.hlsl` Mist curtain), H/P/M/Esc, and G/C/I/U preferences (wind assist, camera comfort, invert pitch, Ultra), clickable in the help overlay and saved in `localStorage`.
 
 **Phase 6 part 1 status (audio, partial):** `Music.wav`/`Journey.wav` copied to `public/data/` and decoded in browser. Real-time mixer in `public/audio-worklet.js` (AudioWorklet) ports core `Audio.cs` mix: wind, wing-flap flutter, waterfall/forest noise, perch ambience, guided/film playback, bell chimes (`Score.Bell`), skim/turn rush. Starts on first key/click; `M` toggles mute; paused/suspended on hidden tab. Remaining: full `Score.cs` music synthesis parity, positioned 3D/spatial bells+waterfalls, landing/takeoff cue polish, `Lettering`/UI (Phase 6 rest).
 1. Port `Score.Bell` + `Audio.cs` real-time 48 kHz mixer into an `AudioWorkletProcessor` (`audio-worklet.ts`) driven by per-frame `Sound` state snapshots from `Flight`.
