@@ -27,6 +27,7 @@ import { WindBells } from "./world/windbells.ts";
 import { createWindBellsMaterial } from "./render/tsl/windbells.ts";
 import { createPostMaterial } from "./render/tsl/post.ts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { groupByCell, looksUp } from "./render/views.ts";
 import { GameAudio } from "./audio/audio.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
@@ -490,8 +491,18 @@ async function boot(): Promise<void> {
       }
     }
 
-    // Planar reflection pass (mirror around y=0, discard y < -0.16)
-    if (enableReflection) {
+    // Planar reflection pass (mirror around y=0, discard y < -0.16).
+    // Skipped when the whole view is above the horizon (original Painter.cs looksUp).
+    let viewMissesWater = false;
+    if (flight && !debug) {
+      const c = flight.camera;
+      viewMissesWater = looksUp(c.axis.f, c.axis.r, c.axis.u, c.tan, camera.aspect);
+    } else {
+      const e = camera.matrixWorld.elements;
+      viewMissesWater = looksUp({ x: -e[8], y: -e[9], z: -e[10] }, { x: e[0], y: e[1], z: e[2] }, { x: e[4], y: e[5], z: e[6] },
+        Math.tan((camera.fov * Math.PI) / 360), camera.aspect);
+    }
+    if (enableReflection && !viewMissesWater) {
       mirrorMode.value = 1;
       reflectionCamera.fov = camera.fov;
       reflectionCamera.aspect = 960 / 540;
@@ -645,7 +656,7 @@ async function boot(): Promise<void> {
       const g = grove?.visible;
       const treeInfo = g ? ` treesN=${g.near}/${grove!.nearTrees.length} treesF=${g.far}/${grove!.distant.length} tcull=${g.culled?1:0}` : '';
       const grassInfo = meadow ? ` grass=${meadow.visible.count}/${meadow.instances.length}` : '';
-      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} tlod=${enableTreeLod?1:0} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
+      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} shadow=${enableShadows?1:0} refl=${enableReflection?(viewMissesWater?"skip":1):0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} tlod=${enableTreeLod?1:0} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
         : `${mode} · Space takeoff, then hold to breathe fire · T tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
@@ -739,20 +750,27 @@ async function boot(): Promise<void> {
     scene.add(terrainGroup);
 
     const solidMat = createWorldSolidMaterial(sunShadowNode, fieldTex, slateTex);
+    // Static pieces are merged per ground cell, not into one mesh, so frustum
+    // culling can still skip what is out of view (the original culls per block).
+    const addMergedCells = (geoms: { g: THREE.BufferGeometry; x: number; z: number }[], cell: number) => {
+      for (const bucket of groupByCell(geoms, (it) => it, cell)) {
+        const merged = mergeGeometries(bucket.map((it) => it.g), false);
+        if (!merged) continue;
+        merged.computeBoundingSphere();
+        scene.add(new THREE.Mesh(merged, solidMat));
+      }
+    };
     if (enableStructures) {
-      const geoms = kingdom.groups.map((g) => g.mesh.geometry).filter(Boolean);
-      const merged = geoms.length ? mergeGeometries(geoms, false) : null;
-      if (merged) scene.add(new THREE.Mesh(merged, solidMat));
+      addMergedCells(kingdom.groups.filter((g) => g.mesh.geometry).map((g) => ({ g: g.mesh.geometry, x: g.p.x, z: g.p.z })), 320);
     }
 
     if (enableStones) {
-      const geoms: THREE.BufferGeometry[] = [];
+      const geoms: { g: THREE.BufferGeometry; x: number; z: number }[] = [];
       for (const rock of stone.rocks) {
-        geoms.push(rock.mesh.geometry);
-        if (rock.foliage) geoms.push(rock.foliage.geometry);
+        geoms.push({ g: rock.mesh.geometry, x: rock.p.x, z: rock.p.z });
+        if (rock.foliage) geoms.push({ g: rock.foliage.geometry, x: rock.p.x, z: rock.p.z });
       }
-      const merged = geoms.length ? mergeGeometries(geoms, false) : null;
-      if (merged) scene.add(new THREE.Mesh(merged, solidMat));
+      addMergedCells(geoms, 160);
     }
 
     herons = new Herons(land);
