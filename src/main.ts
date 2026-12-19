@@ -58,8 +58,8 @@ async function boot(): Promise<void> {
   const q = params.get("quality") ?? params.get("q");
   const quality = q === "low" ? "low" : "high";
   const preset = quality === "high"
-    ? { density: 0.75, reflection: true, scaleMin: 0.85, scaleMax: 1.0, scaleStart: 1.0, targetMs: 1000 / 60 }
-    : { density: 0.35, reflection: true, scaleMin: 0.5, scaleMax: 0.85, scaleStart: 0.67, targetMs: 1000 / 30 };
+    ? { density: 0.75, reflection: true, post: true, scaleMin: 0.85, scaleMax: 1.0, scaleStart: 1.0, targetMs: 1000 / 60 }
+    : { density: 0.35, reflection: true, post: false, scaleMin: 0.5, scaleMax: 0.85, scaleStart: 0.67, targetMs: 1000 / 30 };
 
   const has = (name: string) => params.has(name) || params.has("no" + name);
   const enableShadows = params.has("shadows") && params.get("shadows") !== "0"; // off by default (square cascade artifact/perf)
@@ -77,8 +77,11 @@ async function boot(): Promise<void> {
   const enableDrift = paramOn("drift") && !params.has("nodrift");
   const enableWakes = paramOn("wakes") && !params.has("nowakes");
   const enableBells = paramOn("bells") && !params.has("nobells");
-  const enablePost = params.has("post") && params.get("post") !== "0";
-  const enableFog = params.has("fog") && params.get("fog") !== "0";
+  // Original Atmosphere + Grade passes: on in the High preset; ?post=0/1 overrides,
+  // ?fog=1 turns on only the atmosphere.
+  const enablePost = has("post") ? paramOn("post") : preset.post;
+  const enableFog = enablePost || (params.has("fog") && params.get("fog") !== "0");
+  const scatterSteps = params.has("shafts") ? Math.max(0, Math.min(16, Math.round(Number(params.get("shafts")) || 0))) : 8;
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || String(preset.density)) || preset.density));
   // ?still=21 holds the guided ride at 21 s (like the original's capture stills),
   // so screenshots and FPS can be compared in the same spot.
@@ -134,14 +137,18 @@ async function boot(): Promise<void> {
   };
   setRenderSize();
 
-  const sceneRT = new THREE.RenderTarget(renderW, renderH, { depthBuffer: true });
+  // The Grain field drives the sky's clouds, the atmosphere and terrain/water detail.
+  const fieldTex = makeGrainTexture();
+  // Linear HDR scene for the atmosphere/grade pass (an 8-bit target clipped
+  // highlights and banded the darks before the grade).
+  const sceneRT = new THREE.RenderTarget(renderW, renderH, { depthBuffer: true, type: THREE.HalfFloatType, samples: 4 });
   const sceneDepth = new THREE.DepthTexture(renderW, renderH);
   sceneRT.depthTexture = sceneDepth;
-  sceneRT.texture.colorSpace = THREE.SRGBColorSpace;
-  const postMat = createPostMaterial(sceneRT.texture, sceneDepth);
+  const postMat = createPostMaterial(sceneRT.texture, sceneDepth, fieldTex);
   (postMat as any).toneMapped = false;
   (postMat as any).enableFog.value = enableFog ? 1 : 0;
   (postMat as any).enableGrade.value = enablePost ? 1 : 0;
+  (postMat as any).steps.value = scatterSteps;
   const postScene = new THREE.Scene();
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
@@ -187,8 +194,6 @@ async function boot(): Promise<void> {
   reflectionCamera.matrixAutoUpdate = false;
   reflectionCamera.matrixWorldAutoUpdate = false;
 
-  // The Grain field drives the sky's clouds as well as terrain and water detail.
-  const fieldTex = makeGrainTexture();
   const sky = createSkyDome(fieldTex);
   scene.add(sky);
   const reflectionRT = new THREE.RenderTarget(960, 540, { type: THREE.HalfFloatType, depthBuffer: true });
@@ -646,6 +651,16 @@ async function boot(): Promise<void> {
       breathTime.value = now * 0.001;
     }
     if (usePost) {
+      const pm: any = postMat;
+      if (camera.matrixAutoUpdate) camera.updateMatrixWorld();
+      const e = camera.matrixWorld.elements;
+      pm.eye.value.set(e[12], e[13], e[14]);
+      pm.col0.value.set(e[0], e[1], e[2]);
+      pm.col1.value.set(e[4], e[5], e[6]);
+      pm.col2.value.set(e[8], e[9], e[10]);
+      pm.invP.value.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5]);
+      pm.near.value = camera.near;
+      pm.far.value = camera.far;
       renderer.setRenderTarget(sceneRT);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
@@ -670,7 +685,7 @@ async function boot(): Promise<void> {
       const g = grove?.visible;
       const treeInfo = g ? ` treesN=${g.near}/${grove!.nearTrees.length} treesF=${g.far}/${grove!.distant.length} tcull=${g.culled?1:0}` : '';
       const grassInfo = meadow ? ` grass=${meadow.visible.count}/${meadow.instances.length}` : '';
-      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} shadow=${enableShadows?1:0} refl=${enableReflection?(viewMissesWater?"skip":1):0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} tlod=${enableTreeLod?1:0} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
+      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} post=${enablePost?1:enableFog?"fog":0} shadow=${enableShadows?1:0} refl=${enableReflection?(viewMissesWater?"skip":1):0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} tlod=${enableTreeLod?1:0} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
         : `${mode} · Space takeoff, then hold to breathe fire · T tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;

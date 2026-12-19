@@ -5,8 +5,10 @@ export const SUN_DIR = vec3(0.29752889, 0.31433285, 0.9014829);
 
 // Original Common.hlsl ease(): smoothstep that also accepts a > b.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function ease(a: number, b: number, x: any) {
-  const f = clamp(float(x).sub(a).div(b - a), 0.0, 1.0);
+export function ease(a: number | any, b: number | any, x: any) {
+  // Bounds may be numbers or nodes; numbers fold into one constant.
+  const span = typeof a === "number" && typeof b === "number" ? float(b - a) : float(b).sub(a);
+  const f = clamp(float(x).sub(a).div(span), 0.0, 1.0);
   return f.mul(f).mul(float(3).sub(f.mul(2)));
 }
 
