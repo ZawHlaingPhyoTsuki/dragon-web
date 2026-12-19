@@ -66,9 +66,8 @@ export class Wyrm {
   private readonly col = new Float32Array(150000 * 3);
   private readonly uv = new Float32Array(150000 * 2);
   private readonly matArr = new Float32Array(150000);
-  private readonly aoArr = new Float32Array(150000);
-  private readonly parArr = new Float32Array(150000);
-  private readonly auxArr = new Float32Array(150000 * 2);
+  // aux packs (x, y, ao, par) into one vec4: WebGPU allows at most 8 vertex buffers.
+  private readonly auxArr = new Float32Array(150000 * 4);
   private readonly localArr = new Float32Array(150000 * 3);
   private readonly idx = new Uint32Array(610000);
   private nv = 0;
@@ -115,9 +114,7 @@ export class Wyrm {
     this.geometry.setAttribute("color", new BufferAttribute(this.col, 3).setUsage(DynamicDrawUsage));
     this.geometry.setAttribute("uv", new BufferAttribute(this.uv, 2).setUsage(DynamicDrawUsage));
     this.geometry.setAttribute("dmat", new BufferAttribute(this.matArr, 1).setUsage(DynamicDrawUsage));
-    this.geometry.setAttribute("dao", new BufferAttribute(this.aoArr, 1).setUsage(DynamicDrawUsage));
-    this.geometry.setAttribute("dpar", new BufferAttribute(this.parArr, 1).setUsage(DynamicDrawUsage));
-    this.geometry.setAttribute("daux", new BufferAttribute(this.auxArr, 2).setUsage(DynamicDrawUsage));
+    this.geometry.setAttribute("daux", new BufferAttribute(this.auxArr, 4).setUsage(DynamicDrawUsage));
     this.geometry.setAttribute("dlocal", new BufferAttribute(this.localArr, 3).setUsage(DynamicDrawUsage));
     this.geometry.setIndex(new BufferAttribute(this.idx, 1).setUsage(DynamicDrawUsage));
     this.geometry.setDrawRange(0, 0);
@@ -147,8 +144,8 @@ export class Wyrm {
     this.nrm[i * 3] = wn.x; this.nrm[i * 3 + 1] = wn.y; this.nrm[i * 3 + 2] = wn.z;
     this.col[i * 3] = color.x; this.col[i * 3 + 1] = color.y; this.col[i * 3 + 2] = color.z;
     this.uv[i * 2] = u; this.uv[i * 2 + 1] = w;
-    this.matArr[i] = mat; this.aoArr[i] = ao; this.parArr[i] = par;
-    this.auxArr[i * 2] = x; this.auxArr[i * 2 + 1] = y;
+    this.matArr[i] = mat;
+    this.auxArr[i * 4] = x; this.auxArr[i * 4 + 1] = y; this.auxArr[i * 4 + 2] = ao; this.auxArr[i * 4 + 3] = par;
     this.localArr[i * 3] = p.x; this.localArr[i * 3 + 1] = p.y; this.localArr[i * 3 + 2] = p.z;
   }
 
@@ -880,7 +877,7 @@ export class Wyrm {
     }
     // Static attrs and index are deterministic; upload once.
     if (!this._staticReady) {
-      for (const name of ["color", "uv", "dmat", "dao", "dpar", "daux"] as const) {
+      for (const name of ["color", "uv", "dmat", "daux"] as const) {
         const a = this.geometry.getAttribute(name) as BufferAttribute;
         a.needsUpdate = true;
         a.clearUpdateRanges();

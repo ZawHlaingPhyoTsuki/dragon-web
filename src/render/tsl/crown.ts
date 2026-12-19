@@ -40,9 +40,11 @@ export function createCrownMaterial(fieldTex: DataTexture, sunShadowNode?: any):
 
     const uv = attribute("uv");
     const dmat = attribute("dmat");
-    const ao = attribute("dao");
-    const tintA = attribute("dpar");
-    const uvZW = attribute("daux");
+    // daux packs (aux.xy, ao, par): WebGPU allows at most 8 vertex buffers.
+    const aux = attribute("daux", "vec4");
+    const uvZW = aux.xy;
+    const ao = aux.z;
+    const tintA = aux.w;
     const p = attribute("dlocal");
     const tint = attribute("color");
 
