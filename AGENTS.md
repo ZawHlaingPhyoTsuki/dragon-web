@@ -29,6 +29,6 @@ Read this before changing anything. It applies to humans and AI tools equally.
 
 ## Project notes
 - Stack: TypeScript, Vite, Three.js WebGPURenderer with TSL, WebGL2 fallback. Tests use Vitest.
-- Useful URLs: `?debug=hud` (stats), `?webgl` (force WebGL2), `?quality=low|high`, `?scale=`, `?trees=0`, `?grass=1`, `?shadows=1`, `?post=1`.
+- Useful URLs: `?hud` (stats, normal camera), `?debug=hud` (stats + debug fly camera), `?webgl` (force WebGL2), `?quality=low|high`, `?scale=`, `?trees=0`, `?treelod=0`, `?grass=1`, `?shadows=1`, `?post=0|1` (on by default for high), `?fog=1`, `?shafts=N` (light-shaft steps), `?still=SECONDS` (freeze the guided ride at that time, for same-spot FPS and screenshot comparisons).
 - See PORTING_PLAN.md and FIDELITY.md before starting visual or performance work.
 - Performance target: 30 FPS on Intel Iris Xe. Always compare FPS before and after a change, in the same spot.

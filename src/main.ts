@@ -13,7 +13,7 @@ import { createWorldSolidMaterial } from "./render/tsl/worldSolid.ts";
 import { Stone } from "./world/stone.ts";
 import { Herons } from "./world/herons.ts";
 import { Grove } from "./world/grove.ts";
-import { createGroveNearMaterial, createGroveFarMaterial } from "./render/tsl/grove.ts";
+import { createGroveNearMaterial, createGroveFarMaterial, groveLod } from "./render/tsl/grove.ts";
 import { makeLeavesTexture, makeTreeTexture, makeGrassTexture, makeFallingTexture } from "./world/botanical.ts";
 import { Meadow } from "./world/meadow.ts";
 import { createMeadowMaterial } from "./render/tsl/meadow.ts";
@@ -26,16 +26,19 @@ import { createWakeMaterial } from "./render/tsl/wake.ts";
 import { WindBells } from "./world/windbells.ts";
 import { createWindBellsMaterial } from "./render/tsl/windbells.ts";
 import { createPostMaterial } from "./render/tsl/post.ts";
+import { skyTime } from "./render/tsl/common.ts";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { groupByCell, looksUp } from "./render/views.ts";
 import { GameAudio } from "./audio/audio.ts";
 import { createCascades, createSunShadowNode, createShadowDepthMaterial, updateCascade, updateShadowUniforms, mirrorMode } from "./render/shadows.ts";
 import { Wyrm } from "./world/wyrm.ts";
 import { Breath } from "./world/breath.ts";
 import { createFlameMaterial, createSmokeMaterial, breathCamRight, breathCamUp, breathTime } from "./render/tsl/breath.ts";
-import { fireGlowAmt, fireGlowPos } from "./render/tsl/crown.ts";
+import { crownBeast, crownBodyF, crownBodyR, crownBodyU, fireGlowAmt, fireGlowPos } from "./render/tsl/crown.ts";
 import { FlyCamera } from "./flight/flyCamera.ts";
 import { Journey } from "./flight/journey.ts";
 import { V } from "./core/geometry.ts";
+import type { Pose } from "./flight/journey.ts";
 import { Flight, FlightState, emptyInput, type Input } from "./flight/flight.ts";
 
 function isDebugMode(): boolean {
@@ -55,8 +58,8 @@ async function boot(): Promise<void> {
   const q = params.get("quality") ?? params.get("q");
   const quality = q === "low" ? "low" : "high";
   const preset = quality === "high"
-    ? { density: 0.75, reflection: true, scaleMin: 0.85, scaleMax: 1.0, scaleStart: 1.0, targetMs: 1000 / 60 }
-    : { density: 0.35, reflection: true, scaleMin: 0.5, scaleMax: 0.85, scaleStart: 0.67, targetMs: 1000 / 30 };
+    ? { density: 0.75, reflection: true, post: true, scaleMin: 0.85, scaleMax: 1.0, scaleStart: 1.0, targetMs: 1000 / 60 }
+    : { density: 0.35, reflection: true, post: false, scaleMin: 0.5, scaleMax: 0.85, scaleStart: 0.67, targetMs: 1000 / 30 };
 
   const has = (name: string) => params.has(name) || params.has("no" + name);
   const enableShadows = params.has("shadows") && params.get("shadows") !== "0"; // off by default (square cascade artifact/perf)
@@ -68,14 +71,23 @@ async function boot(): Promise<void> {
   const enableTreesNear = paramOn("treesnear") && !params.has("notreesnear");
   const enableTreesFar = paramOn("treesfar") && !params.has("notreesfar");
   const enableTreeCull = paramOn("treecull") && !params.has("notreecull");
+  const enableTreeLod = paramOn("treelod") && !params.has("notreelod"); // ?treelod=0 draws every near maple in 3D
   const enableGrass = params.has("grass") && params.get("grass") !== "0";
   const enableFalls = paramOn("falls") && !params.has("nofalls");
   const enableDrift = paramOn("drift") && !params.has("nodrift");
   const enableWakes = paramOn("wakes") && !params.has("nowakes");
   const enableBells = paramOn("bells") && !params.has("nobells");
-  const enablePost = params.has("post") && params.get("post") !== "0";
-  const enableFog = params.has("fog") && params.get("fog") !== "0";
+  // Original Atmosphere + Grade passes: on in the High preset; ?post=0/1 overrides,
+  // ?fog=1 turns on only the atmosphere.
+  const enablePost = has("post") ? paramOn("post") : preset.post;
+  const enableFog = enablePost || (params.has("fog") && params.get("fog") !== "0");
+  // In-scattering steps: original High 10, Ultra 14; ?shafts=N fixes it.
+  const fixedSteps = params.has("shafts") ? Math.max(0, Math.min(16, Math.round(Number(params.get("shafts")) || 0))) : null;
+  const scatterSteps = fixedSteps ?? 8;
   const treeDensity = Math.max(0.25, Math.min(1, Number(params.get("density") || String(preset.density)) || preset.density));
+  // ?still=21 holds the guided ride at 21 s (like the original's capture stills),
+  // so screenshots and FPS can be compared in the same spot.
+  const stillAt = params.has("still") ? Math.max(0, Math.min(43, Number(params.get("still")) || 0)) : null;
   const fixedScale = params.has("scale") ? Math.max(0.25, Math.min(2, Number(params.get("scale")) || 1)) : null;
   let renderScale = fixedScale ?? preset.scaleStart;
 
@@ -94,6 +106,7 @@ async function boot(): Promise<void> {
   const helpOverlay = document.getElementById("help-overlay");
   const pauseOverlay = document.getElementById("pause-overlay");
   const captionEl = document.getElementById("caption");
+  const mistEl = document.getElementById("mist");
 
   if (!app || !backendStatus || !fpsStatus || !msStatus || !drawsStatus || !trisStatus || !gpuStatus || !routeStatus || !loadingBanner || !loadingDetail || !hudEl || !titleOverlay || !helpOverlay || !pauseOverlay || !captionEl) {
     throw new Error("Required DOM elements not found.");
@@ -127,14 +140,18 @@ async function boot(): Promise<void> {
   };
   setRenderSize();
 
-  const sceneRT = new THREE.RenderTarget(renderW, renderH, { depthBuffer: true });
+  // The Grain field drives the sky's clouds, the atmosphere and terrain/water detail.
+  const fieldTex = makeGrainTexture();
+  // Linear HDR scene for the atmosphere/grade pass (an 8-bit target clipped
+  // highlights and banded the darks before the grade).
+  const sceneRT = new THREE.RenderTarget(renderW, renderH, { depthBuffer: true, type: THREE.HalfFloatType, samples: 4 });
   const sceneDepth = new THREE.DepthTexture(renderW, renderH);
   sceneRT.depthTexture = sceneDepth;
-  sceneRT.texture.colorSpace = THREE.SRGBColorSpace;
-  const postMat = createPostMaterial(sceneRT.texture, sceneDepth);
+  const postMat = createPostMaterial(sceneRT.texture, sceneDepth, fieldTex);
   (postMat as any).toneMapped = false;
   (postMat as any).enableFog.value = enableFog ? 1 : 0;
   (postMat as any).enableGrade.value = enablePost ? 1 : 0;
+  (postMat as any).steps.value = scatterSteps;
   const postScene = new THREE.Scene();
   const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   postScene.add(new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat));
@@ -152,6 +169,7 @@ async function boot(): Promise<void> {
     sceneDepth.image.width = renderW;
     sceneDepth.image.height = renderH;
     sceneDepth.needsUpdate = true;
+    sizeReflection();
   };
 
   const scene = new THREE.Scene();
@@ -161,7 +179,8 @@ async function boot(): Promise<void> {
   camera.position.set(18, 206, -52);
 
   const debug = isDebugMode();
-  const showHud = params.get("debug") === "hud";
+  // ?debug=hud shows stats in the debug fly camera; ?hud shows them in normal play.
+  const showHud = params.get("debug") === "hud" || params.has("hud");
   hudEl.classList.toggle("show", showHud);
 
   const prefsKey = "dragon-web-prefs";
@@ -175,17 +194,30 @@ async function boot(): Promise<void> {
   const shadowMats = [createShadowDepthMaterial(0), createShadowDepthMaterial(1), createShadowDepthMaterial(2)];
   const shadowCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 10);
   const shadowState = { lastOuter: -999, outerCenter: new THREE.Vector3() };
-  const reflectionCamera = new THREE.PerspectiveCamera(54, 960 / 540, 0.32, 24500);
+  const reflectionCamera = new THREE.PerspectiveCamera(54, 16 / 9, 0.32, 24500);
   reflectionCamera.matrixAutoUpdate = false;
   reflectionCamera.matrixWorldAutoUpdate = false;
 
-  const sky = createSkyDome();
+  const sky = createSkyDome(fieldTex);
   scene.add(sky);
-  const reflectionRT = new THREE.RenderTarget(960, 540, { type: THREE.HalfFloatType, depthBuffer: true });
-  const riverObj = createRiverPlane(reflectionRT.texture);
-  const river = riverObj.mesh;
-  const riverTime = (riverObj as any).timeUniform;
-  scene.add(river);
+  // Planar reflection at half the render size (original High: 960x540 at
+  // 1920x1080). Alpha marks reflected geometry; depth gives its range.
+  const reflectionRT = new THREE.RenderTarget(Math.max(1, renderW >> 1), Math.max(1, renderH >> 1), { type: THREE.HalfFloatType, depthBuffer: true });
+  const reflectionDepth = new THREE.DepthTexture(reflectionRT.width, reflectionRT.height);
+  reflectionRT.depthTexture = reflectionDepth;
+  let fullReflection = false; // Ultra: full-size reflection, as in the original
+  const sizeReflection = () => {
+    const shift = fullReflection ? 0 : 1;
+    const w = Math.max(1, renderW >> shift), h = Math.max(1, renderH >> shift);
+    if (w === reflectionRT.width && h === reflectionRT.height) return;
+    reflectionRT.setSize(w, h);
+    reflectionDepth.image.width = w;
+    reflectionDepth.image.height = h;
+    reflectionDepth.needsUpdate = true;
+  };
+  // Built once the gorge (and its waterfalls) exist.
+  let river: THREE.Mesh | null = null;
+  let riverU: ReturnType<typeof createRiverPlane> | null = null;
 
   const sun = new THREE.DirectionalLight(0xffebd1, 2.2);
   sun.position.set(301, 318, 912);
@@ -203,6 +235,7 @@ async function boot(): Promise<void> {
     sceneDepth.image.width = renderW;
     sceneDepth.image.height = renderH;
     sceneDepth.needsUpdate = true;
+    sizeReflection();
   };
   window.addEventListener("resize", onResize);
   document.addEventListener("fullscreenchange", () => requestAnimationFrame(onResize));
@@ -242,6 +275,46 @@ async function boot(): Promise<void> {
     pauseOverlay.classList.toggle("show", v && !!flight);
   };
 
+  type PrefKey = "assist" | "comfort" | "invert" | "ultra";
+  const prefLabel: Record<PrefKey, (on: boolean) => string> = {
+    assist: (on) => on ? "On" : "Off",
+    comfort: (on) => on ? "Steady" : "Cinematic",
+    invert: (on) => on ? "Inverted" : "Normal",
+    ultra: (on) => on ? "Ultra" : "High",
+  };
+  const prefNotice: Record<PrefKey, (on: boolean) => string> = {
+    assist: (on) => on ? "Wind assist on" : "Wind assist off",
+    comfort: (on) => on ? "Steady camera" : "Cinematic camera",
+    invert: (on) => on ? "Pitch inverted" : "Pitch normal",
+    ultra: (on) => on ? "Ultra graphics" : "High graphics",
+  };
+  const applyUltra = (on: boolean) => {
+    (postMat as any).steps.value = fixedSteps ?? (on ? 14 : 8);
+    fullReflection = on;
+    sizeReflection();
+  };
+  const showPrefs = () => {
+    if (!flight) return;
+    for (const k of ["assist", "comfort", "invert", "ultra"] as PrefKey[]) {
+      const el = document.getElementById("pref-" + k);
+      if (el) el.textContent = prefLabel[k](flight[k]);
+    }
+    const climb = document.getElementById("help-climb");
+    if (climb) climb.textContent = flight.invert ? "Dive / climb" : "Climb / dive";
+  };
+  const togglePref = (k: PrefKey) => {
+    if (!flight) return;
+    flight[k] = !flight[k];
+    prefs[k] = flight[k];
+    savePrefs();
+    showCaption(prefNotice[k](flight[k]), 1800);
+    showPrefs();
+    if (k === "ultra") applyUltra(flight.ultra);
+  };
+  for (const btn of document.querySelectorAll<HTMLButtonElement>(".prefs button[data-pref]")) {
+    btn.addEventListener("click", () => { togglePref(btn.dataset.pref as PrefKey); btn.blur(); });
+  }
+
   window.addEventListener("keydown", (e) => {
     startAudio();
     keys.add(e.code);
@@ -262,9 +335,26 @@ async function boot(): Promise<void> {
       if (next) setHelp(false);
       showCaption(next ? "Paused" : "Resumed", 1200);
     }
-    if (e.code === "KeyT" && flight && !debug && flight.mode !== FlightState.Perched) {
-      flight.tour(); // toggle guided/free like original
+    if ((e.code === "KeyF" || e.code === "KeyT") && flight && !debug && !e.repeat) {
+      flight.tour(); // original F: start the guided ride, or take over from it
       titleOverlay.classList.remove("show");
+      setHelp(false);
+    }
+    if (e.code === "KeyR" && flight && !debug && !e.repeat) {
+      // Original R: through the mist to the final approach; again skips the landing.
+      flight.returnToCliff();
+      setHelp(false);
+      setPaused(false);
+    }
+    if (e.code === "Escape") {
+      setHelp(false);
+      setPaused(false);
+    }
+    if (!e.repeat) {
+      if (e.code === "KeyG") togglePref("assist");
+      if (e.code === "KeyC") togglePref("comfort");
+      if (e.code === "KeyI") togglePref("invert");
+      if (e.code === "KeyU") togglePref("ultra");
     }
     if (e.code === "Space") {
       e.preventDefault();
@@ -316,7 +406,7 @@ async function boot(): Promise<void> {
     const dx = e.clientX - lastMouseX;
     const dy = e.clientY - lastMouseY;
     lastMouseX = e.clientX; lastMouseY = e.clientY;
-    flight.orbitBy(dx * 0.0035, dy * 0.0035);
+    flight.orbitBy(dx * 0.0035, dy * 0.0035 * (flight.invert ? -1 : 1));
   });
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (e.button === 2) fireButton = false;
@@ -334,9 +424,9 @@ async function boot(): Promise<void> {
     if (keys.has("ControlLeft") || keys.has("ControlRight")) i.brake = 1;
     if (keys.has("KeyQ")) i.lookX -= 1;
     if (keys.has("KeyE")) i.lookX += 1;
-    if (keys.has("KeyR")) i.lookY += 1;
-    if (keys.has("KeyF")) i.lookY -= 1;
     if (keys.has("KeyX")) i.beat = 1;
+    // Original Game.cs: "Pitch inverted" reverses climb and vertical look.
+    if (flight?.invert) { i.climb = -i.climb; i.lookY = -i.lookY; }
     return i;
   }
 
@@ -357,6 +447,15 @@ async function boot(): Promise<void> {
     } catch { return "unknown"; }
   };
   gpuStatus.textContent = getGpuName();
+
+  // Body frame for the dragon material (original Art.cs sets C[16], C[17], AHEAD, BEAST).
+  const syncCrown = (pose: Pose) => {
+    const a = pose.axis;
+    crownBodyR.value.set(a.r.x, a.r.y, a.r.z);
+    crownBodyU.value.set(a.u.x, a.u.y, a.u.z);
+    crownBodyF.value.set(a.f.x, a.f.y, a.f.z);
+    crownBeast.value.set(pose.p.x, pose.p.y, pose.p.z);
+  };
 
   const animate = (now: number): void => {
     const dt = Math.min((now - lastTime) * 0.001, 0.1);
@@ -388,7 +487,7 @@ async function boot(): Promise<void> {
         wyrmTime += dt;
         const pose = flight ? flight.pose : Journey.at(0.081);
         if (!flight) pose.time = wyrmTime;
-        if (enableDragonUpdate) wyrm.animate(pose);
+        if (enableDragonUpdate) { wyrm.animate(pose); syncCrown(pose); }
       }
       if (grove) grove.prepare(camera);
       if (meadow) {
@@ -415,6 +514,7 @@ async function boot(): Promise<void> {
         if (flight.mode === FlightState.Perched) titleOverlay.classList.toggle("show", !debug && !flight.help && !flight.paused);
       }
       pauseOverlay.classList.toggle("show", flight.paused);
+      if (mistEl) mistEl.style.opacity = flight.paused ? "0" : String(Math.min(1, flight.veil));
       helpOverlay.classList.toggle("show", flight.help && !flight.paused);
       const c = flight.camera;
       // Ported camera is D3D left-handed (r,u,f). Map to Three.js view by using
@@ -436,7 +536,7 @@ async function boot(): Promise<void> {
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       const breathing = (spaceFire || keys.has("KeyB") || fireButton) && !flight.paused && !flight.help;
       if (wyrm && breath) wyrm.roar = breath.level;
-      if (wyrm && enableDragonUpdate) wyrm.animate(flight.pose);
+      if (wyrm && enableDragonUpdate) { wyrm.animate(flight.pose); syncCrown(flight.pose); }
       if (wyrm && breath) {
         breath.update(flight.paused ? 0 : dt, breathing, wyrm.mouth, wyrm.mouthDir);
         const hot = wyrm.mouth.add(wyrm.mouthDir.scale(3.5));
@@ -477,7 +577,17 @@ async function boot(): Promise<void> {
       fly.update(dt);
     }
 
-    if ((riverTime as any)?.value !== undefined) (riverTime as any).value = now * 0.001;
+    if (riverU) {
+      riverU.timeUniform.value = now * 0.001;
+      if (flight) {
+        const pose = flight.pose;
+        riverU.beastUniform.value.set(pose.p.x, pose.p.y, pose.p.z);
+        riverU.aheadUniform.value.set(pose.axis.f.x, pose.axis.f.y, pose.axis.f.z);
+        riverU.windUniform.value = pose.wind;
+        riverU.ultraUniform.value = flight.ultra ? 1 : 0;
+      }
+    }
+    skyTime.value = now * 0.001;
     if (grove) {
       for (const obj of grove.group.children) {
         const m: any = (obj as any).material;
@@ -485,11 +595,23 @@ async function boot(): Promise<void> {
       }
     }
 
-    // Planar reflection pass (mirror around y=0, discard y < -0.16)
-    if (enableReflection) {
+    // Planar reflection pass (mirror around y=0, discard y < -0.16).
+    // Skipped when the whole view is above the horizon (original Painter.cs looksUp).
+    let viewMissesWater = false;
+    if (flight && !debug) {
+      const c = flight.camera;
+      viewMissesWater = looksUp(c.axis.f, c.axis.r, c.axis.u, c.tan, camera.aspect);
+    } else {
+      const e = camera.matrixWorld.elements;
+      viewMissesWater = looksUp({ x: -e[8], y: -e[9], z: -e[10] }, { x: e[0], y: e[1], z: e[2] }, { x: e[4], y: e[5], z: e[6] },
+        Math.tan((camera.fov * Math.PI) / 360), camera.aspect);
+    }
+    if (enableReflection && !viewMissesWater) {
       mirrorMode.value = 1;
       reflectionCamera.fov = camera.fov;
-      reflectionCamera.aspect = 960 / 540;
+      // Same projection as the main camera, so screen UVs line up with the
+      // reflected image at any window shape (it was fixed at 16:9).
+      reflectionCamera.aspect = camera.aspect;
       reflectionCamera.near = camera.near;
       reflectionCamera.far = camera.far;
       if (flight && !debug) {
@@ -524,25 +646,30 @@ async function boot(): Promise<void> {
         reflectionCamera.projectionMatrix.copy(camera.projectionMatrix);
         reflectionCamera.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
       }
-      const wasRiverVisible = river.visible;
+      const wasRiverVisible = river ? river.visible : false;
       const wasGroveVisible = grove ? grove.group.visible : false;
       const wasMeadowVisible = meadow ? meadow.group.visible : false;
       const wasFallsVisible = cataracts ? cataracts.group.visible : false;
       const wasDriftVisible = drift ? drift.group.visible : false;
       const wasWakesVisible = wakes ? wakes.mesh.visible : false;
       const wasBellsVisible = windBells ? windBells.group.visible : false;
-      river.visible = false;
+      if (river) river.visible = false;
+      sky.visible = false; // sky comes from the water shader, where alpha is 0
       if (grove) grove.group.visible = false; // trees out of reflection pass for now
       if (meadow) meadow.group.visible = false;
       if (cataracts) cataracts.group.visible = false;
       if (drift) drift.group.visible = false;
       if (wakes) wakes.mesh.visible = false;
       if (windBells) windBells.group.visible = false;
+      const clearAlpha = renderer.getClearAlpha();
+      renderer.setClearAlpha(0);
       renderer.setRenderTarget(reflectionRT);
       renderer.clear();
       renderer.render(scene, reflectionCamera);
       renderer.setRenderTarget(null);
-      river.visible = wasRiverVisible;
+      renderer.setClearAlpha(clearAlpha);
+      sky.visible = true;
+      if (river) river.visible = wasRiverVisible;
       if (grove) grove.group.visible = wasGroveVisible;
       if (meadow) meadow.group.visible = wasMeadowVisible;
       if (cataracts) cataracts.group.visible = wasFallsVisible;
@@ -573,7 +700,7 @@ async function boot(): Promise<void> {
       }
       updateShadowUniforms(cascades);
       sky.visible = false;
-      river.visible = false;
+      if (river) river.visible = false;
       if (herons) herons.mesh.visible = false;
       if (grove) grove.group.visible = false; // trees out of shadow pass for now
       if (meadow) meadow.group.visible = false;
@@ -597,7 +724,7 @@ async function boot(): Promise<void> {
       scene.overrideMaterial = null;
       renderer.setRenderTarget(null);
       sky.visible = true;
-      river.visible = true;
+      if (river) river.visible = true;
       if (herons) herons.mesh.visible = true;
       if (grove) grove.group.visible = true;
       if (meadow) meadow.group.visible = true;
@@ -616,6 +743,16 @@ async function boot(): Promise<void> {
       breathTime.value = now * 0.001;
     }
     if (usePost) {
+      const pm: any = postMat;
+      if (camera.matrixAutoUpdate) camera.updateMatrixWorld();
+      const e = camera.matrixWorld.elements;
+      pm.eye.value.set(e[12], e[13], e[14]);
+      pm.col0.value.set(e[0], e[1], e[2]);
+      pm.col1.value.set(e[4], e[5], e[6]);
+      pm.col2.value.set(e[8], e[9], e[10]);
+      pm.invP.value.set(1 / camera.projectionMatrix.elements[0], 1 / camera.projectionMatrix.elements[5]);
+      pm.near.value = camera.near;
+      pm.far.value = camera.far;
       renderer.setRenderTarget(sceneRT);
       renderer.render(scene, camera);
       renderer.setRenderTarget(null);
@@ -640,7 +777,7 @@ async function boot(): Promise<void> {
       const g = grove?.visible;
       const treeInfo = g ? ` treesN=${g.near}/${grove!.nearTrees.length} treesF=${g.far}/${grove!.distant.length} tcull=${g.culled?1:0}` : '';
       const grassInfo = meadow ? ` grass=${meadow.visible.count}/${meadow.instances.length}` : '';
-      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} shadow=${enableShadows?1:0} refl=${enableReflection?1:0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
+      const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} post=${enablePost?1:enableFog?"fog":0} shadow=${enableShadows?1:0} refl=${enableReflection?(viewMissesWater?"skip":1):0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} tlod=${enableTreeLod?1:0} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
         : `${mode} · Space takeoff, then hold to breathe fire · T tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
@@ -652,8 +789,7 @@ async function boot(): Promise<void> {
 
   try {
     const meshData = await loadLandInWorker((stage) => { loadingDetail.textContent = stage; });
-    loadingDetail.textContent = "Building field/slate textures...";
-    const fieldTex = makeGrainTexture();
+    loadingDetail.textContent = "Building slate texture...";
     const slateTex = makeSlateTexture();
 
     loadingDetail.textContent = "Building kingdom...";
@@ -662,6 +798,10 @@ async function boot(): Promise<void> {
     loadingDetail.textContent = "Building stone and gorge...";
     const stone = new Stone(land, null);
     const roadsTex = kingdom.paths.bakeTexture();
+    riverU = createRiverPlane(reflectionRT.texture, reflectionDepth, fieldTex,
+      stone.falls.map((f) => ({ x: f.p.x, z: f.p.z, width: f.width })), sunShadowNode);
+    river = riverU.mesh;
+    scene.add(river);
 
     if (enableTrees) {
       loadingDetail.textContent = "Growing grove...";
@@ -677,6 +817,8 @@ async function boot(): Promise<void> {
       grove.showNear = enableTreesNear;
       grove.showFar = enableTreesFar;
       grove.cull = enableTreeCull;
+      grove.lod = enableTreeLod;
+      groveLod.value = enableTreeLod ? 1 : 0;
       scene.add(grove.group);
     }
 
@@ -732,20 +874,27 @@ async function boot(): Promise<void> {
     scene.add(terrainGroup);
 
     const solidMat = createWorldSolidMaterial(sunShadowNode, fieldTex, slateTex);
+    // Static pieces are merged per ground cell, not into one mesh, so frustum
+    // culling can still skip what is out of view (the original culls per block).
+    const addMergedCells = (geoms: { g: THREE.BufferGeometry; x: number; z: number }[], cell: number) => {
+      for (const bucket of groupByCell(geoms, (it) => it, cell)) {
+        const merged = mergeGeometries(bucket.map((it) => it.g), false);
+        if (!merged) continue;
+        merged.computeBoundingSphere();
+        scene.add(new THREE.Mesh(merged, solidMat));
+      }
+    };
     if (enableStructures) {
-      const geoms = kingdom.groups.map((g) => g.mesh.geometry).filter(Boolean);
-      const merged = geoms.length ? mergeGeometries(geoms, false) : null;
-      if (merged) scene.add(new THREE.Mesh(merged, solidMat));
+      addMergedCells(kingdom.groups.filter((g) => g.mesh.geometry).map((g) => ({ g: g.mesh.geometry, x: g.p.x, z: g.p.z })), 320);
     }
 
     if (enableStones) {
-      const geoms: THREE.BufferGeometry[] = [];
+      const geoms: { g: THREE.BufferGeometry; x: number; z: number }[] = [];
       for (const rock of stone.rocks) {
-        geoms.push(rock.mesh.geometry);
-        if (rock.foliage) geoms.push(rock.foliage.geometry);
+        geoms.push({ g: rock.mesh.geometry, x: rock.p.x, z: rock.p.z });
+        if (rock.foliage) geoms.push({ g: rock.foliage.geometry, x: rock.p.x, z: rock.p.z });
       }
-      const merged = geoms.length ? mergeGeometries(geoms, false) : null;
-      if (merged) scene.add(new THREE.Mesh(merged, solidMat));
+      addMergedCells(geoms, 160);
     }
 
     herons = new Herons(land);
@@ -758,14 +907,20 @@ async function boot(): Promise<void> {
     if (typeof prefs.comfort === "boolean") flight.comfort = prefs.comfort;
     if (typeof prefs.invert === "boolean") flight.invert = prefs.invert;
     if (typeof prefs.ultra === "boolean") flight.ultra = prefs.ultra;
+    showPrefs();
+    applyUltra(flight.ultra);
+    if (stillAt !== null && !debug) { flight.still = stillAt; flight.tour(); flight.step(emptyInput(), 0); }
     wyrm.animate(flight.pose);
+    syncCrown(flight.pose);
     scene.add(wyrm.mesh);
     breath = new Breath((p) => land.floor(p), createFlameMaterial, createSmokeMaterial);
     scene.add(breath.group);
 
     loadingBanner.classList.add("hidden");
-    if (!debug) titleOverlay.classList.add("show");
-    showCaption("Press Space to take flight", 2600);
+    if (!debug && stillAt === null) {
+      titleOverlay.classList.add("show");
+      showCaption("Press Space to take flight", 2600);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     loadingDetail.textContent = `Failed to load terrain: ${message}`;

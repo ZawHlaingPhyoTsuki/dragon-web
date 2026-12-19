@@ -8,6 +8,21 @@ No code changed for this audit.
 
 The port keeps the scene structure (terrain, kingdom/stone, dragon, grove/meadow, cataracts/drift/wakes/bells, river plane, shadowed sun) but most “cinematic” rendering is simplified or missing. The biggest visual gaps are: no volumetric clouds/god-rays, no atmosphere/DOF/bloom/grade parity, simplified water/terrain/dragon materials, simplified foliage wind/lighting, no TAA resolve. The biggest perf costs on Iris Xe are draw calls (shadow/reflection passes + many static meshes/instances) and fragment cost (terrain/stone noise in main+shadow passes).
 
+## Update (December 2026)
+
+Ported or fixed since the audit below (the sections below still describe the audit-time state):
+
+- **Silently dropped shader code fixed.** The terrain layers (roads, ruts, field rows, rock normals, upland tint, snow) and the sky sun glow were built outside a TSL `Fn()`, so their assignments were dropped; the herons, falling leaves and wingtip wakes failed to compile because of missing imports. The console is now free of TSL errors.
+- **Sky:** the original `sky()` from `Common.hlsl` (cirrus over back-lit altocumulus, gold toward the sun, sun disc) on the sky dome.
+- **Water:** `Surface.hlsl` mat 1 ported (`src/render/river.ts`): ripples, dragon wake, fresnel, glare, mirror blend with range fade, bank foam from the mirror depth, waterfall rings, sparkle. The reflection used a fixed 16:9 aspect in flight; it now matches the window.
+- **Dragon:** `Crown.hlsl` `Enamel()` ported line by line (mats 20–30, including the veined, translucent membrane, fins and sails).
+- **Atmosphere and Grade:** `Air.hlsl` fog layers, horizon and an in-scattering loop with woodland/chasm/gleam shafts, then Grade. The washed-out look came from an 8-bit scene target and a double gamma encode; both are fixed. On by default for High.
+- **Grove LOD:** `Grove.cs`/`Grove.hlsl` near-mesh to billboard crossfade (meshes < 215 m, billboards > 152 m, dithered fades).
+- **Reflection skip:** `Painter.cs` `looksUp` test; static kingdom and stone geometry merged per cell for culling.
+- **Controls and UI:** `Game.cs` key map (F/T, R, H/P/M/Esc, G/C/I/U preferences) and the `Type.hlsl` Mist curtain.
+
+Triangles per frame at 960×540 (HUD): perch 29.6M → about 10M; basalt arch (`?still=24.3`) 10.4M → 6.2M; cloud climb (`?still=31.6`) 6.8M → 0.8M. FPS on Iris Xe has not been measured for these changes.
+
 ## Per shader / pass
 
 ### Common / sky (`Common.hlsl` 123L → `common.ts` 34L)
@@ -96,15 +111,15 @@ The port keeps the scene structure (terrain, kingdom/stone, dragon, grove/meadow
 
 | Feature | Status | Visual impact | Perf cost to add |
 |---|---|---:|---:|
-| Volumetric clouds + Vapor | missing | Very high | Very high (raymarch; needs quarter-res + step limits) |
-| Volumetric god-rays / atmospheric shafts | missing | High | High (depth/shadow sampling fullscreen) |
-| Full atmosphere fog/mist/sheets | simplified/off | High | Medium |
-| Filmic grade/white balance/exposure | simplified/off, washed out | High | Low |
+| Volumetric clouds + Vapor | sky-dome `sky()` clouds ported; volumetric missing | Very high | Very high (raymarch; needs quarter-res + step limits) |
+| Volumetric god-rays / atmospheric shafts | in-scattering shafts ported; no shadow-map term | High | High (depth/shadow sampling fullscreen) |
+| Full atmosphere fog/mist/sheets | ported (2D field for Vapor), on for High | High | Medium |
+| Filmic grade/white balance/exposure | ported, on for High | High | Low |
 | DOF (rider-focused) | missing | Medium | Medium |
 | Bloom | missing | Medium | Medium (downsample chain) |
 | TAA resolve/display | missing | High (stability) | Medium-high (history + fullscreen) |
-| Water ripples/wake/foam/depth fade | simplified | High near water | Medium |
-| Dragon membrane/fin/sail material richness | simplified | Medium-high | Low-medium |
+| Water ripples/wake/foam/depth fade | ported | High near water | Medium |
+| Dragon membrane/fin/sail material richness | ported | Medium-high | Low-medium |
 | Grove leaf lighting/transmission/shadows | simplified | High in forests | High (shadowing/cost) |
 | Grass shadowing/specular richness | simplified | Medium | High if shadowed |
 | Terrain micro-detail/wet/gorge caustics | simplified | Medium | Medium |
