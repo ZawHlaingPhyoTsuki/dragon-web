@@ -4,6 +4,7 @@ import {
   DynamicDrawUsage,
   Mesh,
 } from "three/webgpu";
+import { riderMesh, type RiderData } from "./rider.ts";
 import { Axes, M, V } from "../core/geometry.ts";
 import type { Land } from "./land.ts";
 import { Pose } from "../flight/journey.ts";
@@ -90,6 +91,9 @@ export class Wyrm {
 
   readonly geometry = new BufferGeometry();
   readonly mesh: Mesh;
+  /** Baked rider (public/data/rider.bin) once setRider() has run; else the procedural rider is built. */
+  riderMesh: Mesh | null = null;
+  private riderData: RiderData | null = null;
   /** 0..1 fire-breath intensity: opens the jaw wide. */
   roar = 0;
   /** World-space mouth position and breath direction, refreshed by animate(). */
@@ -791,6 +795,16 @@ export class Wyrm {
     const saddle = new V(0, 1.021, 0.076);
     this.ell(saddle, new V(0.651, 0.195, 0.78), Leather, Hide, 18, 9);
     this.ell(saddle.up(0.079).sub(V.Z.scale(0.403)), new V(0.55, 0.228, 0.404), Bone, Bronze);
+    if (this.riderData) {
+      // Baked rider: only the reins (to its hands) and the saddle straps are built here.
+      const { handLeft, handRight } = this.riderData;
+      for (let s = -1; s <= 1; s += 2) {
+        const hand = (handLeft.x < handRight.x) === (s < 0) ? handLeft : handRight;
+        this.arc(hand, hand.add(new V(s * 0.19, -0.231, 0.938)), this.H(s * 0.492, -0.212, -0.12), 0.019, 0.024, 0.022, Bone, Leather, Hide, 22, 5);
+        this.arc(new V(0.39 * s, 1.13, -0.49), new V(1.82 * s, 0.474, -0.49), new V(0.879 * s, -0.74, -0.49), 0.08, 0.084, 0.076, Leather, Bone, Hide, 17, 8);
+      }
+      return;
+    }
     const seat = saddle.up(0.207);
     const hunch = 0.21 + 0.277 * this.tuck + 0.092 * M.cos(this.phase) * this.beat + 0.1 * this.a.squat;
     const collar = seat.add(new V(-this.a.bank * 0.173, 0.693 - hunch * 0.25, hunch));
@@ -822,6 +836,17 @@ export class Wyrm {
     const local = this.H(0, -0.06 - 0.5 * open, 1.9);
     this.mouth = this.a.p.add(this.a.axis.localV(local));
     this.mouthDir = this.a.axis.localV(this.head.local(0, -0.08 - 0.25 * open, 1)).unit;
+  }
+
+  /**
+   * Replace the procedural rider and cloak with a baked mesh. Call before the first animate():
+   * the dragon's index and colours are uploaded once, so the vertex layout must not change later.
+   */
+  setRider(data: RiderData): Mesh {
+    this.riderData = data;
+    this.riderMesh = riderMesh(data, this.mesh.material);
+    this._staticReady = false;
+    return this.riderMesh;
   }
 
   tip(side: number): V { return this.digit(6, 1, side); }
@@ -863,6 +888,11 @@ export class Wyrm {
     for (let s = -1; s <= 1; s += 2) { this.feet(s, true); this.feet(s, false); this.wing(s); }
     this.rider();
     this.aimBreath();
+    if (this.riderMesh) {
+      const { r, u, f } = pose.axis, p = pose.p;
+      this.riderMesh.matrix.set(r.x, u.x, f.x, p.x, r.y, u.y, f.y, p.y, r.z, u.z, f.z, p.z, 0, 0, 0, 1);
+      this.riderMesh.matrixWorldNeedsUpdate = true;
+    }
     const t1 = performance.now();
 
     // Update draw range and mark only changed attributes dirty.

@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Dragon and rider material: a port of the original Crown.hlsl Enamel().
 // Material ids (dmat): 20 scales, 21 scutes, 22 wing membrane, 23 horn,
-// 24 bronze, 25/28 cloth and silk, 26 hide, 27 eye, 29 fins, 30 sails.
+// 24 bronze, 25/28 cloth and silk, 26 hide, 27 eye, 29 fins, 30 sails,
+// 31 baked rider cloth and hair, 32 baked rider skin (web port: public/data/rider.bin).
 import { DataTexture, RepeatWrapping, MeshBasicNodeMaterial, DoubleSide } from "three/webgpu";
 import {
   abs, attribute, cameraPosition, clamp, cos, dot, float, floor, fract, length, max, mix, normalize,
@@ -198,6 +199,10 @@ export function createCrownMaterial(fieldTex: DataTexture, sunShadowNode?: any):
     });
 
     If(near(dmat, 26), () => { hard.assign(0.12); gloss.assign(21); });
+    // Baked rider: matte, so black clothes and hair stay black instead of washing out to grey.
+    const rider = dmat.greaterThan(30.5);
+    If(near(dmat, 31), () => { hard.assign(0.03); gloss.assign(12); metal.assign(0); trans.assign(0.05); });
+    If(near(dmat, 32), () => { hard.assign(0.09); gloss.assign(18); metal.assign(0); trans.assign(0.12); });
     If(near(dmat, 27), () => { light.assign(0.51); gloss.assign(65); hard.assign(0.83); });
 
     If(near(dmat, 29), () => {
@@ -236,9 +241,9 @@ export function createCrownMaterial(fieldTex: DataTexture, sunShadowNode?: any):
     const sheen = pow(sat(dot(n, h)), gloss);
     color.addAssign(mix(vec3(0.854, 0.905, 1), base, metal).mul(sun.mul(sheen.mul(hard).mul(sh)).add(vec3(0.28, 0.44, 0.55).mul(fres.mul(hard)))));
     color.addAssign(vec3(0.957, 0.571, 0.163).mul(edge).mul(sh.mul(0.261).add(0.071)));
-    color.addAssign(vec3(1, 0.72, 0.34).mul(pow(float(1).sub(facing), 3)).mul(sat(ndl.add(0.14)).mul(0.47).add(0.044)).mul(sh));
+    color.addAssign(vec3(1, 0.72, 0.34).mul(pow(float(1).sub(facing), 3)).mul(sat(ndl.add(0.14)).mul(0.47).add(0.044)).mul(sh).mul(rider.select(float(0.12), float(1))));
     const skyRim = pow(float(1).sub(facing), 3.9).mul(ease(-0.59, 0.78, n.y));
-    color.addAssign(mix(vec3(0.054, 0.118, 0.131), vec3(0.088, 0.142, 0.178), ease(108, 6, crownBeast.y)).mul(skyRim).mul(float(1).sub(sh)));
+    color.addAssign(mix(vec3(0.054, 0.118, 0.131), vec3(0.088, 0.142, 0.178), ease(108, 6, crownBeast.y)).mul(skyRim).mul(float(1).sub(sh)).mul(rider.select(float(0.2), float(1))));
     const sunSide = sat(dot(n, l).mul(0.74).add(0.54));
     const wetland = ease(922, 998, crownBeast.z).mul(ease(1694, 1493, crownBeast.z)).mul(ease(97, 31, crownBeast.y));
     const rimGold = mix(vec3(1.633, 0.764, 0.168), vec3(0.18, 0.786, 1.016), wetland);
