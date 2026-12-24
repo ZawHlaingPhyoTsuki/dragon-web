@@ -38,8 +38,10 @@ import { crownBeast, crownBodyF, crownBodyR, crownBodyU, fireGlowAmt, fireGlowPo
 import { FlyCamera } from "./flight/flyCamera.ts";
 import { Journey } from "./flight/journey.ts";
 import { V } from "./core/geometry.ts";
-import type { Pose } from "./flight/journey.ts";
+import type { FlightCamera, Pose } from "./flight/journey.ts";
 import { Flight, FlightState, emptyInput, type Input } from "./flight/flight.ts";
+import { loadRider } from "./world/rider.ts";
+import { RiderView } from "./flight/riderView.ts";
 
 function isDebugMode(): boolean {
   return new URLSearchParams(window.location.search).has("debug");
@@ -254,6 +256,9 @@ async function boot(): Promise<void> {
   let windBells: WindBells | null = null;
   const keys = new Set<string>();
   let mouseDown = false;
+  // V: close orbit camera around the rider; the follow camera is put back before each flight step.
+  const riderView = new RiderView();
+  let riderCamSaved: FlightCamera | null = null;
   let lastMouseX = 0;
   let lastMouseY = 0;
   const audio = new GameAudio();
@@ -346,7 +351,9 @@ async function boot(): Promise<void> {
       setHelp(false);
       setPaused(false);
     }
+    if (e.code === "KeyV" && flight && !debug && !e.repeat) riderView.toggle();
     if (e.code === "Escape") {
+      riderView.on = false;
       setHelp(false);
       setPaused(false);
     }
@@ -406,8 +413,14 @@ async function boot(): Promise<void> {
     const dx = e.clientX - lastMouseX;
     const dy = e.clientY - lastMouseY;
     lastMouseX = e.clientX; lastMouseY = e.clientY;
-    flight.orbitBy(dx * 0.0035, dy * 0.0035 * (flight.invert ? -1 : 1));
+    if (riderView.on) riderView.turn(dx * 0.006, dy * 0.006);
+    else flight.orbitBy(dx * 0.0035, dy * 0.0035 * (flight.invert ? -1 : 1));
   });
+  renderer.domElement.addEventListener("wheel", (e) => {
+    if (debug || !riderView.on) return;
+    e.preventDefault();
+    riderView.zoom(Math.max(-1, Math.min(1, e.deltaY * 0.004)) * riderView.distance * 0.5);
+  }, { passive: false });
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (e.button === 2) fireButton = false;
     else mouseDown = false;
@@ -502,7 +515,9 @@ async function boot(): Promise<void> {
       if (windBells) { const m:any = windBells.mat; if (m?.timeUniform) m.timeUniform.value = now * 0.001; }
     } else if (flight) {
       const inp = readInput();
+      if (riderCamSaved) { flight.camera = riderCamSaved; riderCamSaved = null; }
       flight.step(inp, dt);
+      if (riderView.on) { riderCamSaved = flight.camera; flight.camera = riderView.camera(flight.pose); }
       audio.update(flight);
       if (flight.bell !== lastBell && flight.bell >= 0) {
         lastBell = flight.bell;
@@ -780,7 +795,7 @@ async function boot(): Promise<void> {
       const flags = `q=${quality} scale=${renderScale.toFixed(2)}${autoScale?"a":"f"} post=${enablePost?1:enableFog?"fog":0} shadow=${enableShadows?1:0} refl=${enableReflection?(viewMissesWater?"skip":1):0} stones=${enableStones?1:0} struct=${enableStructures?1:0} trees=${enableTrees?1:0} dens=${treeDensity} tlod=${enableTreeLod?1:0} grass=${enableGrass?1:0} dragonUpd=${enableDragonUpdate?1:0}${treeInfo}${grassInfo}`;
       routeStatus.textContent = debug
         ? `DEBUG · WASD move · Drag look · Shift fast · Scroll speed (${fly.baseSpeed.toFixed(0)} m/s) · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`
-        : `${mode} · Space takeoff, then hold to breathe fire · T tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
+        : `${mode} · Space takeoff, then hold to breathe fire · T tour · WASD/Arrows steer · Shift drive · Ctrl brake · X flap · Drag look · V rider view · pos (${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)}) · ${flags}`;
     }
 
     requestAnimationFrame(animate);
@@ -902,6 +917,11 @@ async function boot(): Promise<void> {
 
     const wyrmMat = createCrownMaterial(fieldTex, sunShadowNode);
     wyrm = new Wyrm(land, wyrmMat);
+    try {
+      scene.add(wyrm.setRider(await loadRider("/data/rider.bin")));
+    } catch (err) {
+      console.warn("Rider mesh not loaded; using the built-in rider.", err);
+    }
     flight = new Flight(land, { gates: kingdom.gates, solids: kingdom.solids }, { arches: stone.arches, solids: stone.solids }, grove ? { trees: grove.nearTrees } : null);
     if (typeof prefs.assist === "boolean") flight.assist = prefs.assist;
     if (typeof prefs.comfort === "boolean") flight.comfort = prefs.comfort;
